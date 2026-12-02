@@ -854,6 +854,23 @@ export default function NormalUserDashboard({
       {/* ========================================================================= */}
       {activeSubTab === 'overview' && (
         <div className="space-y-6">
+          {/* Production-Grade DOA Governance & Analytics Dashboard */}
+          <div className="bg-white border border-slate-200/90 rounded-2xl shadow-2xs overflow-hidden">
+            <div className="px-4 py-2 bg-gradient-to-r from-slate-900 via-slate-800 to-indigo-950 text-white flex items-center justify-between border-b border-slate-700">
+              <div className="flex items-center gap-2">
+                <div className="w-6 h-6 rounded-lg bg-teal-500/20 border border-teal-400/30 flex items-center justify-center shrink-0">
+                  <LayoutDashboard className="h-3.5 w-3.5 text-teal-300" />
+                </div>
+                <h3 className="font-bold text-xs sm:text-sm tracking-tight text-white">
+                  Dashboard
+                </h3>
+              </div>
+            </div>
+            <div className="p-2 sm:p-3 bg-slate-100/50">
+              <DoaGovernanceDashboard />
+            </div>
+          </div>
+
           {/* Side-by-Side Auto-Scrolling Tables (Frequently visited + DOA amendments in the past 30 days) */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             {/* Left Card: Frequently visited */}
@@ -879,10 +896,8 @@ export default function NormalUserDashboard({
                   <td className="py-3.5 px-4 font-semibold text-slate-900 align-top">
                     {item.decisionArea}
                   </td>
-                  <td className="py-3.5 px-4 font-medium text-slate-700 align-top">
-                    <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] bg-slate-100 text-slate-700 border border-slate-200/70">
-                      {item.function}
-                    </span>
+                  <td className="py-3.5 px-4 font-semibold text-slate-900 align-top">
+                    {item.function}
                   </td>
                 </>
               )}
@@ -899,55 +914,42 @@ export default function NormalUserDashboard({
               items={DEMO_LATEST_AMENDMENTS}
               hoverRowClass="hover:bg-teal-50/30"
               columns={[
-                { key: 'no', label: 'No', widthClass: 'w-[14%]', alignClass: 'text-center' },
-                { key: 'decisionArea', label: 'Decision area', widthClass: 'w-[42%]' },
-                { key: 'updateType', label: 'Update type', widthClass: 'w-[24%]' },
-                { key: 'function', label: 'Function', widthClass: 'w-[20%]' }
+                { key: 'no', label: 'No', widthClass: 'w-[11%]', alignClass: 'text-center' },
+                { key: 'decisionArea', label: 'Decision area', widthClass: 'w-[33%]' },
+                { key: 'updateType', label: 'Update type', widthClass: 'w-[20%]' },
+                { key: 'function', label: 'Function', widthClass: 'w-[20%]' },
+                { key: 'date', label: 'Date', widthClass: 'w-[16%]', alignClass: 'text-center' }
               ]}
               renderCells={(item) => (
                 <>
-                  <td className="py-3.5 px-4 font-mono font-bold text-slate-400 text-center align-top">
+                  <td className="py-3.5 px-3 font-mono font-bold text-slate-400 text-center align-top">
                     {item.id}
                   </td>
-                  <td className="py-3.5 px-4 font-semibold text-slate-900 align-top">
+                  <td className="py-3.5 px-3 font-semibold text-slate-900 align-top">
                     {item.decisionArea}
                   </td>
-                  <td className="py-3.5 px-4 align-top">
+                  <td className="py-3.5 px-3 align-top">
                     <span
-                      className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-extrabold uppercase ${
+                      className={`text-[10px] font-extrabold uppercase ${
                         item.updateType === 'New/Amended'
-                          ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                          ? 'text-emerald-700'
                           : item.updateType === 'Modified'
-                          ? 'bg-blue-50 text-blue-700 border border-blue-200'
-                          : 'bg-indigo-50 text-indigo-700 border border-indigo-200'
+                          ? 'text-blue-700'
+                          : 'text-indigo-700'
                       }`}
                     >
                       {item.updateType}
                     </span>
                   </td>
-                  <td className="py-3.5 px-4 font-medium text-slate-700 align-top">
+                  <td className="py-3.5 px-3 font-medium text-slate-700 align-top">
                     {item.department}
+                  </td>
+                  <td className="py-3.5 px-3 font-mono text-xs text-slate-500 text-center whitespace-nowrap align-top">
+                    {item.lastUpdateDate}
                   </td>
                 </>
               )}
             />
-          </div>
-
-          {/* Production-Grade DOA Governance & Analytics Dashboard */}
-          <div className="bg-white border border-slate-200/90 rounded-2xl shadow-2xs overflow-hidden">
-            <div className="px-4 py-2 bg-gradient-to-r from-slate-900 via-slate-800 to-indigo-950 text-white flex items-center justify-between border-b border-slate-700">
-              <div className="flex items-center gap-2">
-                <div className="w-6 h-6 rounded-lg bg-teal-500/20 border border-teal-400/30 flex items-center justify-center shrink-0">
-                  <LayoutDashboard className="h-3.5 w-3.5 text-teal-300" />
-                </div>
-                <h3 className="font-bold text-xs sm:text-sm tracking-tight text-white">
-                  Dashboard
-                </h3>
-              </div>
-            </div>
-            <div className="p-2 sm:p-3 bg-slate-100/50">
-              <DoaGovernanceDashboard />
-            </div>
           </div>
         </div>
       )}
