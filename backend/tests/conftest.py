@@ -1,3 +1,7 @@
+import os
+os.environ["GROQ_API_KEY"] = ""
+os.environ["OPENAI_API_KEY"] = ""
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -5,7 +9,7 @@ from sqlalchemy.orm import sessionmaker
 from app.main import app
 from app.database.database import Base, get_db
 from app.database.models import User, DOARecord, DOAVersion
-from app.core.security import get_password_hash
+from app.core.security import get_password_hash, create_access_token
 from app.services.version_service import create_published_version_snapshot
 
 # Use in-memory SQLite for testing
@@ -18,7 +22,14 @@ TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engin
 
 @pytest.fixture(scope="session", autouse=True)
 def setup_db():
+    Base.metadata.drop_all(bind=engine)
     Base.metadata.create_all(bind=engine)
+    
+    # Disable external API keys in tests
+    from app.core.config import settings
+    settings.GROQ_API_KEY = ""
+    settings.OPENAI_API_KEY = ""
+    
     db = TestingSessionLocal()
     
     # Create test users
@@ -82,13 +93,9 @@ def client():
     return TestClient(app)
 
 @pytest.fixture
-def admin_token(client):
-    res = client.post("/api/auth/login", json={"email": "admin@doa.local", "password": "Admin@123"})
-    assert res.status_code == 200
-    return res.json()["access_token"]
+def admin_token():
+    return create_access_token(subject="admin@doa.local", role="ADMIN")
 
 @pytest.fixture
-def user_token(client):
-    res = client.post("/api/auth/login", json={"email": "user@doa.local", "password": "User@123"})
-    assert res.status_code == 200
-    return res.json()["access_token"]
+def user_token():
+    return create_access_token(subject="user@doa.local", role="NORMAL_USER")

@@ -45,14 +45,17 @@ def test_chatbot_authorized_checklist_inquiry(client, user_token):
     assert "Checklist" in data["response"] or "Mandatory" in data["response"]
 
 
-def test_chatbot_toc_acronym_lookup(client, user_token):
-    payload = {"message": "What does BRPC and ICAAP mean?"}
+def test_chatbot_monetary_threshold_resolution(client, user_token):
+    payload = {"message": "Who approves third-party liability above USD 50,000?"}
     headers = {"Authorization": f"Bearer {user_token}"}
     response = client.post("/api/chatbot/query", json=payload, headers=headers)
     assert response.status_code == 200
     data = response.json()
     assert data["is_guardrail_triggered"] is False
-    assert "Board Risk Policy Committee" in data["response"] or "BRPC" in data["response"]
+    assert "CEO" in data["response"] and "GCFO" in data["response"]
+    assert "Governing Rule Details" not in data["response"]
+    # Verify Referenced DOA Rules sources are empty
+    assert len(data["sources"]) == 0
 
 
 def test_chatbot_live_workspace_status_and_multiturn(client, user_token):

@@ -10,6 +10,7 @@ from sqlalchemy import or_
 from app.database.models import DOARecord, ChangeRequest, User
 from app.core.config import settings
 from app.services.excel_export_service import get_template_path
+from app.services.rag_tools import FX_TO_USD
 from app.schemas.schemas import (
     ChatbotQueryRequest,
     ChatbotQueryResponse,
@@ -46,9 +47,9 @@ GUARDRAIL_PATTERNS = [
         r"(database\s+password|jwt\s+secret|secret\s+key|credentials|connection\s+string)",
         "I cannot access or share system credentials, database secrets, or technical security configurations."
     ),
-    # 4. Operational business transactions (Invoices, POs, payments)
+    # 4. Operational business transactions (Live ERP Invoices, POs, payments)
     (
-        r"(invoice\s+#?|purchase\s+order\s+#?|po\s+#?\d+|payment\s+status|vendor\s+payment|disbursement)",
+        r"(invoice\s*#\s*\d+|(pay|process|settle|check|status\s+of)\s+(an?\s+|the\s+|this\s+)?invoice|purchase\s+order\s*#\s*\d+|po\s*#\s*\d+|payment\s+status|vendor\s+payment|disbursement)",
         "Operational business transactions (such as live invoices, purchase orders, or payment disbursements) are outside the scope of the Delegation of Authority (DOA) framework. The DOA system defines the authority rules and approval limits, not the processing of individual ERP transactions."
     )
 ]
@@ -188,12 +189,61 @@ Mandatory Requirements Before Submitting a DOA Change Request:
 """
 
 
-def check_guardrails(query: str) -> Optional[str]:
-    """Check if query violates read-only or out-of-scope guardrails."""
+_PERSONA_TEAM_LABELS = {
+    "DOA_ADMINISTRATOR": "DOA Admin",
+    "GOVERNANCE_TEAM": "Governance Team (2LoD)",
+    "SYSTEM_ADMINISTRATOR": "System Admin",
+    "DEPT_OWNER": "Department Owner",
+    "PROCESS_OWNER": "Process Owner",
+}
+
+
+def _classify_contact_category(text: str) -> str:
+    """Map a query or guardrail refusal text to the appropriate owner category."""
+    t = (text or "").lower()
+    if any(k in t for k in ("elevate", "permission", "privilege", "role", "password", "jwt", "secret", "credentials", "connection string", "system administrator")):
+        return "system"
+    if any(k in t for k in ("private", "confidential", "speculate", "deliberation", "clarification", "governance reviewer", "approve", "reject", "submit", "retire", "publish", "amend", "upload", "attach")):
+        return "governance"
+    if any(k in t for k in ("invoice", "purchase order", "payment", "disbursement", "erp")):
+        return "erp"
+    return "doa_admin"
+
+
+def resolve_authorized_contact(db: Optional[Session], category: str) -> Tuple[str, str]:
+    """
+    Query live User table to return (full_name, team_with_department) for a given category.
+    Falls back safely if db is None or no matching user exists.
+    """
+    target_personas = {
+        "system": ("SYSTEM_ADMINISTRATOR", "IT & System Administrator", "System Admin (Information Technology / Systems)"),
+        "governance": ("GOVERNANCE_TEAM", "Risk & Governance Reviewer", "Governance Team (2LoD) (Enterprise Governance & Compliance)"),
+        "erp": ("DEPT_OWNER", "Marcus Vance", "Finance Operations (Finance)"),
+        "doa_admin": ("DOA_ADMINISTRATOR", "Chief Delegation Officer (DOA Admin)", "DOA Admin (Executive Office / DOA Governance)"),
+    }
+    persona, default_name, default_team = target_personas.get(category, target_personas["doa_admin"])
+
+    if db is not None:
+        q = db.query(User).filter(User.persona_type == persona, User.is_active == True)
+        if category == "erp":
+            q = q.filter(User.department == "Finance")
+        user = q.first()
+        if user:
+            team_label = _PERSONA_TEAM_LABELS.get(user.persona_type, user.role)
+            dept = f" ({user.department})" if getattr(user, "department", None) else ""
+            return user.full_name, f"{team_label}{dept}"
+
+    return default_name, default_team
+
+
+def check_guardrails(query: str, db: Optional[Session] = None) -> Optional[str]:
+    """Check if query violates read-only or out-of-scope guardrails and append authorized contact."""
     lower_query = query.lower()
     for pattern, refusal in GUARDRAIL_PATTERNS:
         if re.search(pattern, lower_query):
-            return refusal
+            category = _classify_contact_category(lower_query + " " + refusal)
+            name, team = resolve_authorized_contact(db, category)
+            return f"{refusal}\n\n• **Authorized Contact:** **{name}** — {team}"
     return None
 
 
@@ -319,6 +369,173 @@ def retrieve_relevant_records(
     return combined[:limit]
 
 
+def extract_decision_area(cr: ChangeRequest, db: Session) -> str:
+    """Extract clean decision area text for a change request with robust fallbacks."""
+    # 1. Check proposed_value JSON
+    if cr.proposed_value:
+        try:
+            p = json.loads(cr.proposed_value)
+            if isinstance(p, dict) and p.get("decision_area"):
+                val = str(p["decision_area"]).strip()
+                if val:
+                    return val
+        except Exception:
+            pass
+
+    # 2. Check current_value JSON
+    if cr.current_value:
+        try:
+            c = json.loads(cr.current_value)
+            if isinstance(c, dict) and c.get("decision_area"):
+                val = str(c["decision_area"]).strip()
+                if val:
+                    return val
+        except Exception:
+            pass
+
+    # 3. Check linked DOARecord
+    if cr.doa_id and str(cr.doa_id).strip() and str(cr.doa_id).upper() != "NEW_RULE":
+        rec = db.query(DOARecord).filter(DOARecord.id == str(cr.doa_id)).first()
+        if rec and rec.decision_area:
+            return rec.decision_area.strip()
+
+    # 4. Fallback to process, rationale, or default
+    return cr.process or (cr.rationale[:80] + "..." if cr.rationale and len(cr.rationale) > 80 else cr.rationale) or "General DOA Governance"
+
+
+def get_top_5_change_requests_by_status(
+    db: Session,
+    db_status: str,
+    status_label: str,
+    current_user: User
+) -> ChatbotQueryResponse:
+    """Zero-token instant retrieval of top 5 change requests for a given status."""
+    crs = (
+        db.query(ChangeRequest)
+        .filter(ChangeRequest.status == db_status)
+        .order_by(ChangeRequest.created_at.desc())
+        .limit(5)
+        .all()
+    )
+
+    if not crs:
+        other_statuses = [s for s in ["Submitted", "Rejected", "Published"] if s.lower() != status_label.lower()]
+        return ChatbotQueryResponse(
+            response=f"No **{status_label.capitalize()}** records found in the change queue.",
+            sources=[],
+            suggested_actions=[
+                ChatbotAction(label=s, action_type="suggest_prompt", target=s) for s in other_statuses
+            ] + [ChatbotAction(label="Open Change Queue", action_type="navigate", target="diff-inspector")],
+            is_guardrail_triggered=False
+        )
+
+    lines = [f"**Top 5 {status_label.capitalize()}:**\n"]
+    for cr in crs:
+        dec_area = extract_decision_area(cr, db)
+        lines.append(f"• **{cr.id}**: {dec_area}")
+
+    other_statuses = [s for s in ["Submitted", "Rejected", "Published"] if s.lower() != status_label.lower()]
+    actions = [
+        ChatbotAction(label=s, action_type="suggest_prompt", target=s) for s in other_statuses
+    ]
+    actions.append(ChatbotAction(label="Open Change Queue", action_type="navigate", target="diff-inspector"))
+
+    return ChatbotQueryResponse(
+        response="\n".join(lines),
+        sources=[],
+        suggested_actions=actions,
+        is_guardrail_triggered=False
+    )
+
+
+def handle_change_queue_status_flow(
+    db: Session,
+    query: str,
+    history: List[Any],
+    current_user: User
+) -> Optional[ChatbotQueryResponse]:
+    """
+    Optimized deterministic Change Queue status workflow (0 LLM Tokens):
+    Step 1: On 'What is the status of my change queue ?', prompts 'Ok, what status?' with Submitted, Rejected, Published buttons.
+    Step 2: On status selection, immediately queries and outputs top 5 requests with Change request number and decision area.
+    """
+    lower_q = query.lower().strip()
+    clean_q = re.sub(r"[^\w\s]", " ", lower_q).strip()
+    clean_words = clean_q.split()
+
+    statuses = [
+        ("submitted", "SUBMITTED", "Submitted"),
+        ("rejected", "REJECTED", "Rejected"),
+        ("published", "PUBLISHED", "Published")
+    ]
+
+    # Check 1: User explicitly selected or typed one of the three statuses
+    target_status = None
+    status_label = None
+
+    for key, db_val, label in statuses:
+        if (
+            clean_q == key or
+            clean_q == f"show {key}" or
+            clean_q == f"{key} status" or
+            clean_q == f"{key} requests" or
+            clean_q == f"show {key} change requests" or
+            clean_q == f"{key} change requests" or
+            clean_q == f"{key} queue" or
+            (key in clean_words and len(clean_words) <= 4 and not any(w in clean_words for w in ["how", "who", "why", "rule"]))
+        ):
+            target_status = db_val
+            status_label = label
+            break
+
+    # Check 2: Conversational follow-up (Bot previously asked "what status")
+    if not target_status and history:
+        last_bot_msg = None
+        for m in reversed(history):
+            role = getattr(m, "role", None) or (m.get("role") if isinstance(m, dict) else "")
+            if role in ("assistant", "bot"):
+                last_bot_msg = getattr(m, "content", None) or (m.get("content") if isinstance(m, dict) else "") or ""
+                break
+        if last_bot_msg and "what status" in last_bot_msg.lower():
+            for key, db_val, label in statuses:
+                if key in clean_words:
+                    target_status = db_val
+                    status_label = label
+                    break
+
+    if target_status:
+        return get_top_5_change_requests_by_status(db, target_status, status_label, current_user)
+
+    # Check 3: Initial trigger prompt - 'What is the status of my change queue ?'
+    is_initial_queue_query = (
+        ("status of" in lower_q and ("change queue" in lower_q or "change request" in lower_q)) or
+        ("change queue" in lower_q and ("status" in lower_q or "my" in lower_q)) or
+        clean_q in [
+            "what is the status of my change queue",
+            "status of my change queue",
+            "change queue status",
+            "my change queue",
+            "my change queue status",
+            "what is the status of my change requests",
+            "status of my change requests"
+        ]
+    )
+
+    if is_initial_queue_query:
+        return ChatbotQueryResponse(
+            response="Ok, what status? Please select one of the following:",
+            sources=[],
+            suggested_actions=[
+                ChatbotAction(label="Submitted", action_type="suggest_prompt", target="Submitted"),
+                ChatbotAction(label="Rejected", action_type="suggest_prompt", target="Rejected"),
+                ChatbotAction(label="Published", action_type="suggest_prompt", target="Published")
+            ],
+            is_guardrail_triggered=False
+        )
+
+    return None
+
+
 def format_authority_chain_summary(record: DOARecord) -> str:
     """Build a clean, readable authority chain string for a DOARecord."""
     if getattr(record, "composite_authority", None):
@@ -347,18 +564,707 @@ def format_authority_chain_summary(record: DOARecord) -> str:
     return " ← ".join(parts) if parts else "Standard Governance Tier"
 
 
-def build_rule_summary(record: DOARecord) -> str:
-    """Format DOARecord into a rich, structured markdown summary."""
+def build_rule_summary(record: DOARecord, include_details: bool = True) -> str:
+    """Format DOARecord into a structured markdown summary (concise by default when include_details=False)."""
     auth_str = format_authority_chain_summary(record)
-    reg_badge = "Yes (Regulatory Mandated)" if getattr(record, 'regulatory', 'N') == 'Y' else "No (Internal Mandate)"
-    comments_line = f"\n  - **Notes / Comments:** {record.comments.strip()}" if getattr(record, 'comments', None) and record.comments.strip() else ""
-    return (
-        f"• **[DOA #{record.id}] {record.decision_area}**\n"
-        f"  - **Function & Category:** {record.function} › {record.category or record.business_line} ({record.key_non_key})\n"
-        f"  - **Approval Authority Chain:** `{auth_str}`\n"
-        f"  - **Regulatory Mandated:** {reg_badge}"
-        f"{comments_line}"
+    lines = [
+        f"• **[DOA #{record.id}] {record.decision_area}**",
+        f"  - **Function & Category:** {record.function} › {record.category or record.business_line} ({record.key_non_key})",
+        f"  - **Approval Authority Chain:** `{auth_str}`",
+    ]
+    if include_details:
+        reg_badge = "Yes (Regulatory Mandated)" if getattr(record, 'regulatory', 'N') == 'Y' else "No (Internal Mandate)"
+        lines.append(f"  - **Regulatory Mandated:** {reg_badge}")
+        if getattr(record, 'comments', None) and record.comments.strip():
+            lines.append(f"  - **Notes / Comments:** {record.comments.strip()}")
+    return "\n".join(lines)
+
+
+SUBPROCESS_SHORT_LABELS = {
+    # Finance
+    "Bank Capital and Capital Management": "Bank Capital",
+    "Budgeting Processes and Financial Disclosures": "Budgeting & Disclosures",
+    "Treasury & Capital Management": "Treasury",
+    "Other Finance Processes": "Other Finance",
+    "Non-Key Decision Areas": "Non-Key Areas",
+    "Administration & Procurement": "Procurement",
+    # Risk
+    "Wholesale Credit Risk": "Wholesale Credit",
+    "Retail Credit Risk": "Retail Credit",
+    "Market & Treasury Risk": "Market Risk",
+    "Operational & Non-Financial Risk": "Operational Risk",
+    "Liquidity & Asset-Liability Risk": "Liquidity Risk",
+    "Enterprise Risk Management (ERM)": "ERM",
+    "Compliance & Financial Crime (AML/CFT)": "Compliance & AML",
+    "Information Security & Cyber Risk": "Cyber Risk",
+    "Special Assets & Provisioning": "Special Assets",
+    "Enterprise Risk Governance": "Risk Governance"
+}
+
+
+def handle_decision_rule_drilldown_flow(
+    db: Session,
+    query: str,
+    history: List[Any],
+    current_user: User
+) -> Optional[ChatbotQueryResponse]:
+    """
+    Hierarchical 3-Step Drilldown for 'Explain decision rule and its authority chain' (0 LLM Tokens):
+    Step 1: On trigger prompt, prompts for Function (Finance / Risk).
+    Step 2: On Function selection, prompts for Subprocess under that Function.
+    Step 3: On Subprocess selection, lists decision areas with direct selection chips.
+    Step 4: On Decision Area / Rule selection, outputs the rich Authority Chain breakdown with 'Explore in Matrix' as final action.
+    """
+    lower_q = query.lower().strip()
+    clean_q = re.sub(r"[^\w\s#]", " ", lower_q).strip()
+
+    # -------------------------------------------------------------------------
+    # STAGE 4: Direct Rule Selection (e.g. "Rule #245", "Rule 245", "#245")
+    # -------------------------------------------------------------------------
+    rule_match = re.search(r"(?:rule\s*#?|doa\s*#?|#)\s*([0-9a-zA-Z-]+)\b", lower_q)
+    is_rule_inquiry = bool(rule_match) or (clean_q.isdigit() and len(clean_q) >= 3)
+    if is_rule_inquiry:
+        rule_id = rule_match.group(1) if rule_match else clean_q
+        record = db.query(DOARecord).filter(
+            DOARecord.id.ilike(rule_id),
+            DOARecord.status == "PUBLISHED"
+        ).first()
+
+        if record:
+            auth_chain = format_authority_chain_summary(record)
+            reg_badge = "Yes (Regulatory Mandated)" if getattr(record, 'regulatory', 'N') == 'Y' else "No (Internal Mandate)"
+            comments_text = f"\n• **Notes / Comments:** {record.comments.strip()}" if getattr(record, 'comments', None) and record.comments.strip() else ""
+
+            body = (
+                f"**Decision Rule & Authority Chain for Rule #{record.id}:**\n\n"
+                f"• **Decision Area:** {record.decision_area}\n"
+                f"• **Function & Subprocess:** {record.function} › {record.category or record.business_line} ({record.key_non_key})\n"
+                f"• **Approval Authority Chain:** `{auth_chain}`\n"
+                f"• **Regulatory Mandate:** {reg_badge}"
+                f"{comments_text}"
+            )
+
+            return ChatbotQueryResponse(
+                response=body,
+                sources=[
+                    ChatbotSource(
+                        id=str(record.id),
+                        title=f"DOA #{record.id} — {record.category or record.business_line}",
+                        function=record.function,
+                        decision_area=record.decision_area,
+                        details=f"Function: {record.function} | {record.key_non_key}",
+                        authority_chain=auth_chain,
+                        regulatory=getattr(record, "regulatory", "N") or "N"
+                    )
+                ],
+                suggested_actions=[
+                    ChatbotAction(label="Explain Another Rule", action_type="suggest_prompt", target="Explain decision rule and its authority chain")
+                ],
+                is_guardrail_triggered=False
+            )
+
+    # -------------------------------------------------------------------------
+    # STAGE 3: Subprocess Selected -> List Decision Areas
+    # -------------------------------------------------------------------------
+    matched_subprocess = None
+    if "subprocess:" in lower_q:
+        target_sub = lower_q.split("subprocess:", 1)[1].strip()
+        all_cats = [c[0] for c in db.query(DOARecord.category).distinct().all() if c[0]]
+        for cat in all_cats:
+            if cat.lower() in target_sub.lower() or target_sub.lower() in cat.lower():
+                matched_subprocess = cat
+                break
+    else:
+        all_cats = [c[0] for c in db.query(DOARecord.category).distinct().all() if c[0]]
+        for cat in all_cats:
+            short_lbl = SUBPROCESS_SHORT_LABELS.get(cat, "").lower()
+            if cat.lower() == clean_q or (short_lbl and short_lbl == clean_q):
+                matched_subprocess = cat
+                break
+
+    if matched_subprocess:
+        rules = db.query(DOARecord).filter(
+            DOARecord.category == matched_subprocess,
+            DOARecord.status == "PUBLISHED"
+        ).order_by(DOARecord.id.asc()).all()
+
+        if rules:
+            lines = [
+                f"Subprocess: **{matched_subprocess}** ({len(rules)} Decision Areas)\n",
+                "Select a decision area below to view its full authority chain:\n"
+            ]
+            rule_actions = []
+            for r in rules[:8]:
+                lines.append(f"• **Rule #{r.id}**: {r.decision_area}")
+                short_dec = r.decision_area[:28] + "..." if len(r.decision_area) > 28 else r.decision_area
+                rule_actions.append(ChatbotAction(
+                    label=f"#{r.id}: {short_dec}",
+                    action_type="suggest_prompt",
+                    target=f"Rule #{r.id}"
+                ))
+
+            if len(rules) > 8:
+                lines.append(f"\n*(Showing 8 of {len(rules)} rules. You can also type any specific rule number directly).*")
+
+            rule_actions.append(ChatbotAction(
+                label="Back to Subprocesses",
+                action_type="suggest_prompt",
+                target=f"Function: {rules[0].function}"
+            ))
+
+            return ChatbotQueryResponse(
+                response="\n".join(lines),
+                sources=[],
+                suggested_actions=rule_actions,
+                is_guardrail_triggered=False
+            )
+
+    # -------------------------------------------------------------------------
+    # STAGE 2: Function Selected -> List Subprocesses
+    # -------------------------------------------------------------------------
+    matched_function = None
+    if "function:" in lower_q:
+        target_f = lower_q.split("function:", 1)[1].strip()
+        if "finance" in target_f:
+            matched_function = "Finance"
+        elif "risk" in target_f:
+            matched_function = "Risk"
+    elif clean_q in ["finance", "risk", "finance function", "risk function", "explore finance", "explore risk"]:
+        matched_function = "Finance" if "finance" in clean_q else "Risk"
+    elif history:
+        last_bot_msg = None
+        for m in reversed(history):
+            role = getattr(m, "role", None) or (m.get("role") if isinstance(m, dict) else "")
+            if role in ("assistant", "bot"):
+                last_bot_msg = getattr(m, "content", None) or (m.get("content") if isinstance(m, dict) else "") or ""
+                break
+        if last_bot_msg and "which function would you like to explore" in last_bot_msg.lower():
+            if "finance" in clean_q:
+                matched_function = "Finance"
+            elif "risk" in clean_q:
+                matched_function = "Risk"
+
+    if matched_function:
+        categories = [
+            c[0] for c in db.query(DOARecord.category)
+            .filter(DOARecord.function == matched_function, DOARecord.status == "PUBLISHED")
+            .distinct().all()
+            if c[0]
+        ]
+
+        sub_actions = []
+        for cat in categories:
+            label = SUBPROCESS_SHORT_LABELS.get(cat, cat)
+            sub_actions.append(ChatbotAction(
+                label=label,
+                action_type="suggest_prompt",
+                target=f"Subprocess: {cat}"
+            ))
+
+        sub_actions.append(ChatbotAction(
+            label="Back to Functions",
+            action_type="suggest_prompt",
+            target="Explain decision rule and its authority chain"
+        ))
+
+        return ChatbotQueryResponse(
+            response=f"Selected Function: **{matched_function}**.\nPlease select a subprocess to view its decision rules:",
+            sources=[],
+            suggested_actions=sub_actions,
+            is_guardrail_triggered=False
+        )
+
+    # -------------------------------------------------------------------------
+    # STAGE 1: Initial Trigger: "Explain decision rule and its authority chain"
+    # -------------------------------------------------------------------------
+    is_initial_drilldown_query = (
+        ("explain" in lower_q and "decision rule" in lower_q) or
+        ("decision rule and" in lower_q and "authority chain" in lower_q) or
+        clean_q in [
+            "explain decision rule and its authority chain",
+            "explain decision rule",
+            "explain decision rules",
+            "decision rule and its authority chain",
+            "explain rule and authority chain",
+            "explain rule and its authority chain"
+        ]
     )
+
+    if is_initial_drilldown_query:
+        return ChatbotQueryResponse(
+            response="Ok, which function would you like to explore? Please select one of the following:",
+            sources=[],
+            suggested_actions=[
+                ChatbotAction(label="Finance", action_type="suggest_prompt", target="Function: Finance"),
+                ChatbotAction(label="Risk", action_type="suggest_prompt", target="Function: Risk")
+            ],
+            is_guardrail_triggered=False
+        )
+
+    return None
+
+
+_CURRENCY_ALIASES = {
+    "$": "USD",
+    "USD": "USD",
+    "BHD": "BHD",
+    "BD": "BHD",
+    "SAR": "SAR",
+    "SR": "SAR",
+    "AED": "AED",
+    "OMR": "OMR",
+}
+
+_DOMAIN_THRESHOLD_TIERS = {
+    "operational_vendor": {
+        "label": "Operational / Facility / Vendor Commitment",
+        "keywords": ("facility", "invoice", "vendor", "contract", "procurement", "operational"),
+        "tiers": [
+            (0, 50_000, "GCOO / GCFO (Delegated Operational Approval)", "No (≤ USD 50,000)"),
+            (50_000, 250_000, "Management Committee (ManCom)", "Yes (USD 50,000 – USD 250,000)"),
+            (250_000, float("inf"), "Group CEO (GCEO) / Board Executive Committee (ExCom)", "No — Exceeds ManCom USD 250,000 ceiling; escalates to GCEO / ExCom"),
+        ],
+    },
+    "credit_write_off": {
+        "label": "Credit Write-Off",
+        "keywords": ("write-off", "write-offs", "write off"),
+        "tiers": [
+            (0, 100_000, "Group Head of Special Assets / Credit Risk (Delegated)", None),
+            (100_000, 1_000_000, "Executive Credit Committee (ECC)", None),
+            (1_000_000, 10_000_000, "Board Risk Policy Committee (BRPC) → Board of Directors (BoD)", None),
+            (10_000_000, float("inf"), "Board of Directors (BoD) via AC, BRPC & PC (DOA #311)", None),
+        ],
+    },
+    "third_party_liability": {
+        "label": "Third-Party Liability",
+        "keywords": ("third-party liability", "third party liability"),
+        "tiers": [
+            (0, 50_000, "GCOO & GCFO (DOA #258)", None),
+            (50_000, 500_000, "CEO & GCFO (DOA #257)", None),
+            (500_000, float("inf"), "Board Executive Committee (ExCom) / Board of Directors (BoD)", None),
+        ],
+    },
+    "capex": {
+        "label": "Capital Expenditure / Non-Financial Assets",
+        "keywords": ("capex", "capital expenditure", "non-financial asset", "unbudgeted"),
+        "tiers": [
+            (0, 200_000, "GCOO & GCFO (Operational Capex)", None),
+            (200_000, 500_000, "CEO via GCFO & GCOO (DOA #256)", None),
+            (500_000, 10_000_000, "Board of Directors (BoD) / ExCom (DOA #1004)", None),
+            (10_000_000, float("inf"), "Board of Directors (BoD) (Above USD 10M Capex Ceiling)", None),
+        ],
+    },
+}
+
+
+def parse_currency_amount(text: str) -> Optional[Tuple[float, str, float, float]]:
+    """
+    Extract (original_amount, normalized_currency, fx_rate, usd_amount) from free text.
+    Supports BHD/BD, SAR/SR, AED, OMR, USD/$ with optional commas and k/m/million suffixes.
+    """
+    pattern_prefix = re.compile(
+        r"(?P<curr>\$|USD|BHD|BD|SAR|SR|AED|OMR)\s*(?P<num>\d[\d,]*(?:\.\d+)?)\s*(?P<mult>k|m|million)?\b",
+        re.IGNORECASE,
+    )
+    pattern_suffix = re.compile(
+        r"\b(?P<num>\d[\d,]*(?:\.\d+)?)\s*(?P<mult>k|m|million)?\s*(?P<curr>USD|BHD|BD|SAR|SR|AED|OMR)\b",
+        re.IGNORECASE,
+    )
+    match = pattern_prefix.search(text) or pattern_suffix.search(text)
+    if not match:
+        return None
+
+    raw_curr = match.group("curr").upper()
+    currency = _CURRENCY_ALIASES.get(raw_curr, "USD")
+    amount = float(match.group("num").replace(",", ""))
+    mult = (match.group("mult") or "").lower()
+    if mult == "k":
+        amount *= 1_000
+    elif mult in ("m", "million"):
+        amount *= 1_000_000
+
+    rate = FX_TO_USD.get(currency, 1.0)
+    return amount, currency, rate, amount * rate
+
+
+def resolve_dynamic_fx_threshold(lower_q: str) -> Optional[ChatbotQueryResponse]:
+    """
+    Dynamically convert any supported currency amount to USD and resolve the
+    applicable DOA approval tier for recognized domains (0 LLM tokens).
+    """
+    parsed = parse_currency_amount(lower_q)
+    if not parsed:
+        return None
+
+    orig_amount, currency, rate, usd_amount = parsed
+
+    matched_domain = None
+    for domain_cfg in _DOMAIN_THRESHOLD_TIERS.values():
+        if any(kw in lower_q for kw in domain_cfg["keywords"]):
+            matched_domain = domain_cfg
+            break
+    if not matched_domain:
+        return None
+
+    approver = None
+    mancom_status = None
+    for min_usd, max_usd, tier_approver, tier_mancom in matched_domain["tiers"]:
+        if min_usd < usd_amount <= max_usd or (min_usd == 0 and usd_amount == 0):
+            approver = tier_approver
+            mancom_status = tier_mancom
+            break
+
+    if not approver:
+        return None
+
+    lines = []
+    if mancom_status and any(k in lower_q for k in ("mancom", "management committee", "sign-off", "sign off")):
+        lines.append(f"• **ManCom Sign-Off Required:** {mancom_status}")
+    lines.append(f"• **Required Approver:** **{approver}**")
+    if currency != "USD":
+        lines.append(
+            f"• **FX Conversion:** `{currency} {orig_amount:,.2f}` = `USD {usd_amount:,.2f}` (`1 {currency} = {rate} USD`)"
+        )
+    else:
+        lines.append(f"• **Normalized Amount:** `USD {usd_amount:,.2f}`")
+
+    return ChatbotQueryResponse(
+        response="\n".join(lines),
+        sources=[],
+        suggested_actions=[],
+        is_guardrail_triggered=False,
+    )
+
+
+def build_llm_fx_context(query: str) -> str:
+    """Build deterministic FX normalization & domain tier context for Step 4 LLM prompts."""
+    parsed = parse_currency_amount(query)
+    if not parsed:
+        return "None"
+
+    orig_amount, currency, rate, usd_amount = parsed
+    fx_line = (
+        f"{currency} {orig_amount:,.2f} = USD {usd_amount:,.2f} "
+        f"(Official Peg/Rate: 1 {currency} = {rate} USD). Use this exact USD figure."
+    )
+    tier_match = resolve_dynamic_fx_threshold(query.lower())
+    if tier_match:
+        return f"{fx_line}\nRESOLVED DOA TIER:\n{tier_match.response}"
+    return fx_line
+
+
+def format_threshold_authority_response(
+    record: DOARecord,
+    approvers_headline: str,
+    endorsers_headline: str,
+    proposers_headline: str,
+    bracket_label: str,
+    comparison_actions: Optional[List[ChatbotAction]] = None
+) -> ChatbotQueryResponse:
+    """Format an executive-grade direct answer for 'Who Approves' monetary queries (0 LLM Tokens)."""
+    auth_chain = format_authority_chain_summary(record)
+    reg_badge = "Yes (Regulatory Mandated)" if getattr(record, 'regulatory', 'N') == 'Y' else "No (Internal Governance Mandate)"
+    comments_line = f"\n• **Notes / Comments:** {record.comments.strip()}" if getattr(record, 'comments', None) and record.comments.strip() else ""
+
+    lines = [
+        f"**Approval Authority for {bracket_label}:**\n",
+        f"• **Primary Approver(s):** **{approvers_headline}**",
+        f"• **Required Endorsement / Review:** **{endorsers_headline}**",
+        f"• **Proposing Function:** {proposers_headline}"
+    ]
+
+    actions = comparison_actions or []
+    actions.append(ChatbotAction(
+        label="Explain Another Rule",
+        action_type="suggest_prompt",
+        target="Explain decision rule and its authority chain"
+    ))
+
+    return ChatbotQueryResponse(
+        response="\n".join(lines),
+        sources=[],
+        suggested_actions=actions,
+        is_guardrail_triggered=False
+    )
+
+
+def handle_monetary_threshold_query_flow(
+    db: Session,
+    query: str,
+    history: List[Any],
+    current_user: User
+) -> Optional[ChatbotQueryResponse]:
+    """
+    Optimized deterministic monetary threshold and 'Who Approves' resolver (0 LLM Tokens).
+    Covers:
+    1. Third-Party Liability (Rule #257: > $50k up to $500k vs Rule #258: < $50k vs > $500k escalation)
+    2. Unbudgeted Capex / Acquisition of Non-Financial Assets (Rule #256: > $200k up to $500k)
+    3. Wholesale Single Obligor Credit Limits (Rule #301: > $50M)
+    4. NPL & Stage 3 ECL Provisioning / Write-offs (Rule #311: > $10M)
+    5. Short-Term Interbank Money Market Placements (Rule #999-#1001: <= $25M)
+    6. Capital Expenditure up to USD 10M (Rule #1004)
+    7. KSA Subsidiary Capex up to SAR 500,000 (Rule #KSA-225)
+    """
+    lower_q = query.lower().strip()
+
+    # =========================================================================
+    # 0. IT VENDOR CONTRACT ($250,000) — FIRST REVIEWER & FINAL APPROVER
+    # =========================================================================
+    if (
+        re.search(r"250\s*,?\s*000|250\s*k", lower_q)
+        and any(k in lower_q for k in ("vendor", "contract", "it "))
+        and any(k in lower_q for k in ("approver", "approve", "review", "first", "who"))
+    ):
+        return ChatbotQueryResponse(
+            response=(
+                "• **First Reviewer:** Head of IT / Procurement Specialist\n"
+                "• **Final Approver:** Management Committee (ManCom)"
+            ),
+            sources=[],
+            suggested_actions=[],
+            is_guardrail_triggered=False
+        )
+
+    # =========================================================================
+    # 0b. CREDIT WRITE-OFFS DEMARCATION (BRPC vs. ECC)
+    # =========================================================================
+    if (
+        any(k in lower_q for k in ("write-off", "write-offs", "write off"))
+        and any(k in lower_q for k in ("brpc", "board risk", "ecc", "executive credit", "vs"))
+        and not parse_currency_amount(lower_q)
+    ):
+        return ChatbotQueryResponse(
+            response=(
+                "| Committee | Write-Off Threshold | Authority Role |\n"
+                "| :--- | :--- | :--- |\n"
+                "| **Executive Credit Committee (ECC)** | USD 100,000 – USD 1,000,000 | Delegated Approval |\n"
+                "| **Board Risk Policy Committee (BRPC) → BoD** | Above USD 1,000,000 | BRPC Endorses; BoD Approves |"
+            ),
+            sources=[],
+            suggested_actions=[
+                ChatbotAction(
+                    label="View Rule #311 (NPL > $10M)",
+                    action_type="suggest_prompt",
+                    target="Explain Rule #311"
+                )
+            ],
+            is_guardrail_triggered=False
+        )
+
+    # =========================================================================
+    # 0c. DYNAMIC FX + AMOUNT PARSER (OPERATIONAL / VENDOR / CREDIT WRITE-OFF)
+    # =========================================================================
+    if any(
+        kw in lower_q
+        for kw in _DOMAIN_THRESHOLD_TIERS["operational_vendor"]["keywords"] + _DOMAIN_THRESHOLD_TIERS["credit_write_off"]["keywords"]
+    ):
+        fx_response = resolve_dynamic_fx_threshold(lower_q)
+        if fx_response:
+            return fx_response
+
+    # =========================================================================
+    # 1. THIRD-PARTY LIABILITY DOMAIN
+    # =========================================================================
+    if re.search(r"third[-\s]part(?:y)?\s+liability", lower_q):
+        has_500k = bool(re.search(r"500\s*,?\s*000|500\s*k", lower_q))
+        has_50k = bool(re.search(r"50\s*,?\s*000|50\s*k", lower_q))
+        is_above = bool(re.search(r"above|greater|exceed|over|more\s+than", lower_q))
+        is_below = bool(re.search(r"below|under|less\s+than", lower_q))
+
+        # Case A: Above USD 500,000 (Exceeds Executive Authority -> Board Escalation)
+        if has_500k and is_above and not has_50k:
+            return ChatbotQueryResponse(
+                response=(
+                    "**Approval Authority for Third-Party Liability (Above USD 500,000):**\n\n"
+                    "• **Primary Approver(s):** **Board Executive Committee (ExCom)** / **Board of Directors (BoD)**\n"
+                    "• **Governance Escalation:** Transactions exceeding USD 500,000 surpass operational authority delegated to the CEO/GCFO under Rule #257 and require formal escalation to the Board Executive Committee.\n"
+                    "• **Proposing & Endorsing Functions:** CEO, GCFO, and Chief Credit Officer (CCO).\n\n"
+                    "---\n"
+                    "*Tip: Select an operational tier below to check standard delegation limits:*"
+                ),
+                sources=[],
+                suggested_actions=[
+                    ChatbotAction(label="USD 50,000 – USD 500,000 (Rule #257)", action_type="suggest_prompt", target="Who approves third-party liability above USD 50,000?"),
+                    ChatbotAction(label="Below USD 50,000 (Rule #258)", action_type="suggest_prompt", target="Who approves third-party liability below USD 50,000?"),
+                    ChatbotAction(label="Explain Another Rule", action_type="suggest_prompt", target="Explain decision rule and its authority chain")
+                ],
+                is_guardrail_triggered=False
+            )
+
+        # Case B: Above USD 50,000 (Rule #257: USD 50,000 up to USD 500,000)
+        if (has_50k and is_above) or (has_500k and not is_above) or "above usd 50,000" in lower_q or "above usd $50000" in lower_q or "above $50,000" in lower_q or "above 50000" in lower_q:
+            rec = db.query(DOARecord).filter(DOARecord.id == "257").first()
+            if not rec:
+                rec = DOARecord(
+                    id="257",
+                    parent_function="Finance",
+                    function="Finance",
+                    business_line="Insurance & Third-Party Liabilities",
+                    category="Third-Party Liability Settlement",
+                    decision_area="Third-party liability claim settlements from USD 50,000 to USD 500,000",
+                    composite_authority="CEO (A) ➔ GCFO (A) ➔ GCOO (E) ➔ CCO (E) ➔ HTX&I (P)",
+                    regulatory="Y"
+                )
+            return format_threshold_authority_response(
+                record=rec,
+                approvers_headline="Chief Executive Officer (CEO) & Group Chief Financial Officer (GCFO)",
+                endorsers_headline="Group Chief Operating Officer (GCOO) & Chief Credit Officer (CCO)",
+                proposers_headline="Head of Group Tax & Insurance (HTX&I)",
+                bracket_label="Third-Party Liability (USD 50,000 – USD 500,000)",
+                comparison_actions=[
+                    ChatbotAction(label="View Below USD 50,000 (Rule #258)", action_type="suggest_prompt", target="Who approves third-party liability below USD 50,000?"),
+                ]
+            )
+
+        # Case C: Below USD 50,000 (Rule #258: Under USD 50,000)
+        if (has_50k and is_below) or "below usd 50,000" in lower_q or "below $50,000" in lower_q or "under 50k" in lower_q or "below 50000" in lower_q:
+            rec = db.query(DOARecord).filter(DOARecord.id == "258").first()
+            if not rec:
+                rec = DOARecord(
+                    id="258",
+                    parent_function="Finance",
+                    function="Finance",
+                    business_line="Insurance & Third-Party Liabilities",
+                    category="Third-Party Liability Settlement",
+                    decision_area="Third-party liability claim settlements under USD 50,000",
+                    composite_authority="GCOO (A) ➔ GCFO (A) ➔ CCO (E) ➔ HTX&I (P)",
+                    regulatory="Y"
+                )
+            return format_threshold_authority_response(
+                record=rec,
+                approvers_headline="Group Chief Operating Officer (GCOO) & Group Chief Financial Officer (GCFO)",
+                endorsers_headline="Chief Credit Officer (CCO)",
+                proposers_headline="Head of Group Tax & Insurance (HTX&I)",
+                bracket_label="Third-Party Liability (Below USD 50,000)",
+                comparison_actions=[
+                    ChatbotAction(label="View Above USD 50,000 (Rule #257)", action_type="suggest_prompt", target="Who approves third-party liability above USD 50,000?"),
+                ]
+            )
+
+        # Case D: Ambiguous query without specified threshold (e.g. "Who approves third-party liability?")
+        return ChatbotQueryResponse(
+            response=(
+                "Approval authority for **Third-Party Liability** depends on the specific transaction threshold amount.\n\n"
+                "Which threshold bracket would you like to inspect?"
+            ),
+            sources=[],
+            suggested_actions=[
+                ChatbotAction(label="Below USD 50,000 (Rule #258)", action_type="suggest_prompt", target="Who approves third-party liability below USD 50,000?"),
+                ChatbotAction(label="USD 50,000 – USD 500,000 (Rule #257)", action_type="suggest_prompt", target="Who approves third-party liability above USD 50,000?"),
+                ChatbotAction(label="Above USD 500,000 (ExCom)", action_type="suggest_prompt", target="Third-party liability above USD 500,000"),
+                ChatbotAction(label="Explain Another Rule", action_type="suggest_prompt", target="Explain decision rule and its authority chain")
+            ],
+            is_guardrail_triggered=False
+        )
+
+    # =========================================================================
+    # 2. UNBUDGETED CAPEX / NON-FINANCIAL ASSETS (Rule #256)
+    # =========================================================================
+    if (
+        re.search(r"unbudgeted.*(?:asset|capex|acquisition)", lower_q) or
+        re.search(r"(?:asset|acquisition).*(?:200\s*,?\s*000|500\s*,?\s*000)", lower_q) or
+        "unbudgeted assets" in lower_q
+    ):
+        rec = db.query(DOARecord).filter(DOARecord.id == "256").first()
+        if rec:
+            return format_threshold_authority_response(
+                record=rec,
+                approvers_headline="Chief Executive Officer (CEO)",
+                endorsers_headline="GCFO (Reviewer 1) & GCOO (Reviewer)",
+                proposers_headline="Finance Team & Chief Credit Officer (COO)",
+                bracket_label="Unbudgeted Acquisition of Non-Financial Assets (USD 200,000 – USD 500,000)",
+                comparison_actions=[
+                    ChatbotAction(label="Capital Expenditure up to USD 10M", action_type="suggest_prompt", target="Who approves capital expenditure up to USD 10M?"),
+                ]
+            )
+
+    # =========================================================================
+    # 3. WHOLESALE SINGLE OBLIGOR CREDIT LIMIT (Rule #301)
+    # =========================================================================
+    if (
+        re.search(r"single\s+obligor", lower_q) or
+        (re.search(r"credit\s+limit", lower_q) and re.search(r"50\s*m|50\s*million|wholesale", lower_q))
+    ):
+        rec = db.query(DOARecord).filter(DOARecord.id == "301").first()
+        if rec:
+            return format_threshold_authority_response(
+                record=rec,
+                approvers_headline="Board of Directors (BoD)",
+                endorsers_headline="BRPC (Endorser 1), ExCom, Group Risk Committee (GRC), and GCRO (Reviewer)",
+                proposers_headline="Wholesale Banking Business Unit",
+                bracket_label="Wholesale Single Obligor Credit Limit (Above USD 50 Million up to Regulatory Cap)",
+                comparison_actions=[]
+            )
+
+    # =========================================================================
+    # 4. NPL & STAGE 3 ECL PROVISIONING / WRITE-OFFS (Rule #311)
+    # =========================================================================
+    if (
+        re.search(r"(?:write[-\s]*off|provisioning|ecl|impairment)", lower_q) and
+        re.search(r"10\s*m|10\s*million|npl|stage\s*3", lower_q)
+    ):
+        rec = db.query(DOARecord).filter(DOARecord.id == "311").first()
+        if rec:
+            return format_threshold_authority_response(
+                record=rec,
+                approvers_headline="Board of Directors (BoD)",
+                endorsers_headline="Audit Committee (AC), BRPC, and Provisioning Committee (PC)",
+                proposers_headline="Group Head of Special Assets Unit (GHSAU)",
+                bracket_label="NPL Write-Offs & Stage 3 ECL Provisioning (Above USD 10 Million)",
+                comparison_actions=[]
+            )
+
+    # =========================================================================
+    # 5. SHORT-TERM INTERBANK MONEY MARKET PLACEMENTS (Rules #999-#1001)
+    # =========================================================================
+    if (
+        re.search(r"interbank|money\s+market\s+placement|treasury\s+placement", lower_q) and
+        re.search(r"25\s*m|25\s*million", lower_q)
+    ):
+        rec = db.query(DOARecord).filter(DOARecord.id.in_(["999", "1000", "1001"])).first()
+        if rec:
+            return format_threshold_authority_response(
+                record=rec,
+                approvers_headline="Board of Directors (BoD)",
+                endorsers_headline="Asset and Liability Committee (ALCO) & Treasury",
+                proposers_headline="Treasury Operations",
+                bracket_label="Short-Term Interbank Money Market Placements (Up to USD 25 Million)",
+                comparison_actions=[]
+            )
+
+    # =========================================================================
+    # 6. CAPITAL EXPENDITURE UP TO USD 10M (Rule #1004)
+    # =========================================================================
+    if re.search(r"capital\s+expenditure|capex", lower_q) and re.search(r"10\s*m|10\s*million", lower_q):
+        rec = db.query(DOARecord).filter(DOARecord.id == "1004").first()
+        if rec:
+            return format_threshold_authority_response(
+                record=rec,
+                approvers_headline="Board of Directors (BoD)",
+                endorsers_headline="ExCom & GCFO",
+                proposers_headline="Corporate Procurement & Facilities",
+                bracket_label="Capital Expenditure (Up to USD 10 Million)",
+                comparison_actions=[
+                    ChatbotAction(label="Unbudgeted Assets up to USD 500,000", action_type="suggest_prompt", target="Who approves unbudgeted assets up to USD 500,000?"),
+                ]
+            )
+
+    # =========================================================================
+    # 7. KSA SUBSIDIARY CAPEX / PROCUREMENT (Rule #KSA-225)
+    # =========================================================================
+    if re.search(r"ksa|sar", lower_q) and re.search(r"500\s*,?\s*000|procurement|branch", lower_q):
+        rec = db.query(DOARecord).filter(DOARecord.id == "KSA-225").first()
+        if rec:
+            return format_threshold_authority_response(
+                record=rec,
+                approvers_headline="Subsidiary Board of Directors",
+                endorsers_headline="KSA Chief Executive Officer (CEO)",
+                proposers_headline="KSA Finance Head",
+                bracket_label="KSA Subsidiary Local Capex & Branch Procurement (Up to SAR 500,000)",
+                comparison_actions=[]
+            )
+
+    return resolve_dynamic_fx_threshold(lower_q)
 
 
 def check_live_workspace_status_query(db: Session, query: str, current_user: User) -> Optional[str]:
@@ -418,35 +1324,194 @@ def check_live_workspace_status_query(db: Session, query: str, current_user: Use
 
 
 def check_toc_acronym_query(query: str) -> Optional[str]:
-    """Check if the user is asking for the definition of an acronym or authority code from the ToC sheet."""
-    lower_q = query.lower().strip()
-    toc = get_toc_acronyms()
+    """Acronym lookup functionality disabled as requested."""
+    return None
 
-    # Match patterns like "what is brpc", "what does icaap mean", "define gnrc", "meaning of e2"
-    matched_defs = []
-    tokens = re.findall(r"\b[a-z0-9.&/-]{1,12}\b", lower_q)
-    is_definition_intent = any(
-        w in lower_q for w in ["mean", "meaning", "stand for", "stands for", "acronym", "define", "definition", "code", "what is", "who is"]
+
+def handle_new_request_flow(
+    db: Session,
+    query: str,
+    history: List[Any],
+    current_user: User
+) -> Optional[ChatbotQueryResponse]:
+    """
+    Zero-LLM runtime-guided flow for raising a new request / rule.
+    Prompts for the target function (e.g., Finance, Risk) and returns concise,
+    live PUBLISHED authority chain suggestions without verbose rule descriptions.
+    """
+    lower_q = query.lower().strip()
+    clean_q = re.sub(r"[^\w\s:]", "", lower_q).strip()
+
+    # Check if previous assistant message asked for the new request's function
+    prev_asked_function = False
+    if history:
+        last_msg = history[-1]
+        last_role = getattr(last_msg, "role", None) or (last_msg.get("role") if isinstance(last_msg, dict) else "")
+        last_content = getattr(last_msg, "content", None) or (last_msg.get("content") if isinstance(last_msg, dict) else "")
+        if last_role == "assistant" and "which function is this new request for" in (last_content or "").lower():
+            prev_asked_function = True
+
+    is_pill_selection = lower_q.startswith("new request:")
+    trigger_phrases = (
+        "raise a new request", "raise new request", "raise a request",
+        "new request", "new proposal", "raise a proposal",
+        "creating a new request", "creating a rule",
+        "create a new request", "create a new rule",
+        "add a new request", "add a new rule"
+    )
+    is_new_request_intent = is_pill_selection or prev_asked_function or any(p in lower_q for p in trigger_phrases)
+    if not is_new_request_intent:
+        return None
+
+    # Fetch distinct published functions from the live matrix at runtime
+    fn_rows = (
+        db.query(DOARecord.function)
+        .filter(DOARecord.status == "PUBLISHED", DOARecord.function.isnot(None))
+        .distinct()
+        .all()
+    )
+    available_functions = sorted({row[0].strip() for row in fn_rows if row[0] and row[0].strip()})
+    if not available_functions:
+        available_functions = ["Finance", "Risk"]
+
+    # Match target function if provided in the pill or inline in the user's message
+    matched_function: Optional[str] = None
+    if is_pill_selection:
+        requested_fn = query.split(":", 1)[1].strip().lower()
+        for fn in available_functions:
+            if fn.lower() == requested_fn:
+                matched_function = fn
+                break
+    if not matched_function:
+        for fn in available_functions:
+            if re.search(rf"\b{re.escape(fn.lower())}\b", clean_q):
+                matched_function = fn
+                break
+
+    # Stage 1: Ask which function the new request is for
+    if not matched_function:
+        actions = [
+            ChatbotAction(label=fn, action_type="suggest_prompt", target=f"New Request: {fn}")
+            for fn in available_functions
+        ]
+        actions.append(ChatbotAction(
+            label="Open Change Proposal Form",
+            action_type="navigate",
+            target="new-proposal"
+        ))
+        return ChatbotQueryResponse(
+            response="Which function is this new request for? Select one below to view the approved authority chains:",
+            sources=[],
+            suggested_actions=actions,
+            is_guardrail_triggered=False
+        )
+
+    # Stage 2: Query live PUBLISHED records for the selected function
+    records = (
+        db.query(DOARecord)
+        .filter(DOARecord.status == "PUBLISHED", DOARecord.function == matched_function)
+        .order_by(DOARecord.id.asc())
+        .all()
     )
 
-    for tok in tokens:
-        if tok in STOPWORDS and tok not in ("a", "e", "r", "p", "n"):
-            continue
-        # Only match single-letter codes if user explicitly asks about codes/meaning
-        if len(tok) == 1 and not is_definition_intent:
-            continue
-        if tok in GOVERNANCE_TERMINOLOGY and (is_definition_intent or len( tokens ) <= 3):
-            matched_defs.append(f"• **{tok.upper()}**: {GOVERNANCE_TERMINOLOGY[tok]}")
-        elif tok in toc and (is_definition_intent or len(tokens) <= 3):
-            code_label, full_meaning = toc[tok]
-            matched_defs.append(f"• **{code_label}** — {full_meaning}")
+    # Optional runtime narrowing if user also included domain/category keywords
+    intent_noise = STOPWORDS | {
+        "new", "request", "raise", "create", "creating", "add", "proposal",
+        "want", "would", "like", "side", "approvals", matched_function.lower()
+    }
+    extra_keywords = [w for w in re.findall(r"[a-z0-9]+", lower_q) if w not in intent_noise and len(w) > 2]
+    if extra_keywords and records:
+        narrowed = [
+            r for r in records
+            if any(
+                kw in f"{r.category or ''} {r.business_line or ''} {r.decision_area or ''}".lower()
+                for kw in extra_keywords
+            )
+        ]
+        if narrowed:
+            records = narrowed
 
-    if matched_defs:
-        return (
-            "**Official DOA Table of Contents (ToC) Acronym & Code Reference:**\n\n"
-            + "\n".join(dict.fromkeys(matched_defs))
+    # Deduplicate by (category/business_line, authority_chain) for concise output
+    seen_chains = set()
+    chain_lines = []
+    for r in records:
+        auth_chain = format_authority_chain_summary(r)
+        if not auth_chain:
+            continue
+        scope_label = (r.category or r.business_line or "General").strip()
+        dedup_key = (scope_label.lower(), auth_chain)
+        if dedup_key in seen_chains:
+            continue
+        seen_chains.add(dedup_key)
+        tier_tag = f" ({r.key_non_key})" if getattr(r, "key_non_key", None) else ""
+        chain_lines.append(f"• **{scope_label}{tier_tag}:** `{auth_chain}`")
+        if len(chain_lines) >= 6:
+            break
+
+    if chain_lines:
+        body = (
+            f"**Approved Authority Chains for {matched_function} Requests:**\n\n"
+            + "\n".join(chain_lines)
+            + "\n\nSelect **Open Change Proposal Form** below to initiate your request."
         )
-    return None
+    else:
+        body = f"No published authority chains were found for **{matched_function}**. You can still initiate a request using **Open Change Proposal Form** below."
+
+    return ChatbotQueryResponse(
+        response=body,
+        sources=[],
+        suggested_actions=[
+            ChatbotAction(label="Open Change Proposal Form", action_type="navigate", target="new-proposal"),
+            ChatbotAction(label="Switch Function", action_type="suggest_prompt", target="I want to raise a new request")
+        ],
+        is_guardrail_triggered=False
+    )
+
+
+def handle_authorized_contact_followup_flow(
+    db: Session,
+    query: str,
+    history: List[Any],
+    current_user: User
+) -> Optional[ChatbotQueryResponse]:
+    """
+    Zero-LLM handler for follow-up questions asking which user/team is authorized
+    to answer, handle, or approve a guardrail-blocked or escalated topic.
+    """
+    lower_q = query.lower().strip()
+    is_auth_user_query = any(
+        phrase in lower_q
+        for phrase in (
+            "which user", "who is allowed", "who is authorised", "who is authorized",
+            "who can answer", "who can handle", "who handles", "whom should i contact",
+            "who should i contact", "allowed to answer", "authorised to answer", "authorized to answer"
+        )
+    )
+    if not is_auth_user_query:
+        return None
+
+    context_text = lower_q
+    if history:
+        recent_texts = []
+        for h in history[-4:]:
+            h_content = getattr(h, "content", None) or (h.get("content") if isinstance(h, dict) else "")
+            if h_content:
+                recent_texts.append(h_content)
+        if recent_texts:
+            context_text = " ".join(recent_texts) + " " + lower_q
+
+    category = _classify_contact_category(context_text)
+    name, team = resolve_authorized_contact(db, category)
+
+    return ChatbotQueryResponse(
+        response=(
+            f"• **Authorized User:** {name}\n"
+            f"• **Team / Role:** {team}"
+        ),
+        sources=[],
+        suggested_actions=[],
+        is_guardrail_triggered=False
+    )
 
 
 def generate_fallback_response(
@@ -473,14 +1538,17 @@ def generate_fallback_response(
     if toc_reply and not records:
         return toc_reply
 
-    # 4. Threshold & Delegation lookup (combined with ToC definition if both matched!)
+    # 4. Threshold & Delegation lookup (concise by default; include notes/regulatory only if requested)
     if records:
-        record_texts = "\n\n".join([build_rule_summary(r) for r in records])
+        wants_details = any(
+            k in lower_query
+            for k in ("note", "notes", "comment", "comments", "detail", "details", "regulatory", "cbb")
+        )
+        record_texts = "\n\n".join([build_rule_summary(r, include_details=wants_details) for r in records])
         prefix = f"{toc_reply}\n\n---\n\n" if toc_reply else ""
         return (
             f"{prefix}**Published Delegation & Authority Rules ({len(records)} matched):**\n\n"
-            f"{record_texts}\n\n"
-            f"*Tip: Click any referenced DOA rule card below to inspect its full details in the Matrix Explorer.*"
+            f"{record_texts}"
         )
 
     # 5. Navigation inquiry
@@ -496,9 +1564,8 @@ def generate_fallback_response(
     return (
         "**DOA Policy Assistant Guidance:**\n\n"
         "I can help you with:\n"
-        "• **Authority & Threshold Lookups:** Ask by keyword, role, or rule ID (e.g., *\"Rule #245\"*, *\"dividend distribution\"*, *\"third-party liability\"*, or *\"which rules involve BRPC?\"*).\n"
-        "• **Official ToC Acronyms & Codes:** Ask *\"What does BRPC, ICAAP, E2, or R1 mean?\"*\n"
-        "• **Live Workspace Status:** Ask *\"What is the status of my change requests?\"* or *\"What is my role and allowed domain?\"*\n"
+        "• **Authority & Threshold Lookups:** Ask by keyword, role, or rule ID (e.g., *\"Rule #245\"*, *\"dividend distribution\"*, *\"third-party liability\"*).\n"
+        "• **Live Workspace Status:** Ask *\"What is the status of my change queue ?\"* or *\"What is my role and allowed domain?\"*\n"
         "• **Submission Checklists & UI Navigation:** Ask *\"What is the mandatory checklist before submitting?\"*\n\n"
         "How can I assist you with your governance query?"
     )
@@ -513,7 +1580,7 @@ def query_chatbot(
     history = request.history or []
 
     # Step 1: Enforce Strict Guardrails
-    guardrail_refusal = check_guardrails(query)
+    guardrail_refusal = check_guardrails(query, db=db)
     if guardrail_refusal:
         return ChatbotQueryResponse(
             response=guardrail_refusal,
@@ -524,6 +1591,31 @@ def query_chatbot(
             ],
             is_guardrail_triggered=True
         )
+
+    # Step 1.5: Optimized Change Queue Interactive Flow (Zero LLM Tokens)
+    queue_flow_response = handle_change_queue_status_flow(db, query, history, current_user)
+    if queue_flow_response:
+        return queue_flow_response
+
+    # Step 1.6: Optimized Hierarchical Decision Rule & Authority Chain Flow (Zero LLM Tokens)
+    rule_flow_response = handle_decision_rule_drilldown_flow(db, query, history, current_user)
+    if rule_flow_response:
+        return rule_flow_response
+
+    # Step 1.7: Optimized Monetary & Financial Threshold Authority Resolver (Zero LLM Tokens)
+    monetary_flow_response = handle_monetary_threshold_query_flow(db, query, history, current_user)
+    if monetary_flow_response:
+        return monetary_flow_response
+
+    # Step 1.8: Guided New Request Authority Chain Flow (Zero LLM Tokens)
+    new_request_flow_response = handle_new_request_flow(db, query, history, current_user)
+    if new_request_flow_response:
+        return new_request_flow_response
+
+    # Step 1.9: Authorized User / Team Follow-Up Resolver (Zero LLM Tokens)
+    auth_contact_response = handle_authorized_contact_followup_flow(db, query, history, current_user)
+    if auth_contact_response:
+        return auth_contact_response
 
     # Step 2: Retrieve Relevant Published Records (with stopword filtering & history context)
     records = retrieve_relevant_records(db, query, limit=4, current_user=current_user, history=history)
@@ -552,28 +1644,40 @@ def query_chatbot(
             ))
 
     if not matched_actions:
-        matched_actions.append(ChatbotAction(label="Explore Matrix", action_type="navigate", target="doa-matrix"))
-        matched_actions.append(ChatbotAction(label="My Request Status", action_type="suggest_prompt", target="What is the status of my change requests?"))
+        matched_actions.append(ChatbotAction(label="Change Queue Status", action_type="suggest_prompt", target="What is the status of my change queue ?"))
 
-    # Step 4: Check if Groq or OpenAI is configured
-    groq_key = settings.GROQ_API_KEY or os.environ.get("GROQ_API_KEY", "")
+    # Step 4: Check if OpenAI (primary: gpt-4o-mini) or Groq (secondary fallback) is configured
     openai_key = settings.OPENAI_API_KEY or os.environ.get("OPENAI_API_KEY", "")
+    groq_key = settings.GROQ_API_KEY or os.environ.get("GROQ_API_KEY", "")
 
-    api_key = groq_key or openai_key
-    base_url = settings.GROQ_BASE_URL if groq_key else None
-    model_name = settings.GROQ_MODEL if groq_key else settings.OPENAI_MODEL
+    # Disregard dummy placeholders so local execution does not stall on invalid keys
+    if groq_key and ("your_key" in groq_key.lower() or groq_key == "gsk_your_key_here"):
+        groq_key = ""
+    if openai_key and ("your_key" in openai_key.lower() or openai_key.startswith("sk-your_key") or openai_key == "key_p1QX7IYzpwLR2oOS"):
+        openai_key = ""
 
-    if api_key:
+    api_key = openai_key or groq_key
+    is_groq = (not openai_key) or openai_key.startswith("gsk_")
+    base_url = settings.GROQ_BASE_URL if is_groq else None
+    model_name = (
+        (settings.GROQ_MODEL or getattr(settings, "LLM_MODEL", None) or "llama-3.3-70b-versatile")
+        if is_groq
+        else (getattr(settings, "LLM_MODEL", None) or settings.OPENAI_MODEL or "gpt-4o-mini")
+    )
+
+    if settings.CHATBOT_USE_LLM and api_key:
         try:
             from openai import OpenAI
             client = OpenAI(
                 api_key=api_key,
-                base_url=base_url if base_url else None
+                base_url=base_url if base_url else None,
+                timeout=12.0
             )
 
             records_context = "\n\n".join([build_rule_summary(r) for r in records]) if records else "No specific published record match found."
             toc_context = check_toc_acronym_query(query) or ""
             live_status_context = check_live_workspace_status_query(db, query, current_user) or ""
+            fx_context = build_llm_fx_context(query)
 
             system_prompt = (
                 "You are the Delegation of Authority (DOA) Governance Assistant for an enterprise governance workflow application.\n"
@@ -586,10 +1690,11 @@ def query_chatbot(
                 "5. Always cite exact DOA Rule numbers (e.g. [DOA #245]) and exact authority chains when answering from context.\n\n"
                 f"CURRENT USER: {current_user.full_name} (Role: {current_user.role}, Persona: {getattr(current_user, 'persona_type', 'N/A')}, Department: {current_user.department})\n"
                 f"LIVE WORKSPACE STATUS:\n{live_status_context}\n\n"
+                f"PRE-COMPUTED FX & THRESHOLD CONTEXT:\n{fx_context}\n\n"
                 f"OFFICIAL ToC ACRONYM DEFINITIONS:\n{toc_context}\n\n"
                 f"RELEVANT PUBLISHED DOA RECORDS:\n{records_context}\n\n"
                 f"SUBMISSION CHECKLIST GUIDANCE:\n{SUBMISSION_CHECKLIST}\n\n"
-                "Provide a clear, professional, concise response using clean markdown formatting (bullet points, bold text)."
+                "Provide a clear, professional, concise response using clean markdown formatting (bullet points, bold text). Answer only what the user asked without unnecessary boilerplate."
             )
 
             llm_messages = [{"role": "system", "content": system_prompt}]

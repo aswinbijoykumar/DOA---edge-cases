@@ -15,6 +15,7 @@ from app.api import (
     system_admin,
     roles_workflows,
     chatbot,
+    chat_router,
     supplementary_governance
 )
 from app.database import supplementary_models  # Ensure supplementary tables are registered
@@ -55,6 +56,8 @@ app.include_router(governance_team.router, prefix=settings.API_V1_STR)
 app.include_router(doa_admin.router, prefix=settings.API_V1_STR)
 app.include_router(system_admin.router, prefix=settings.API_V1_STR)
 app.include_router(chatbot.router, prefix=settings.API_V1_STR)
+app.include_router(chat_router.router, prefix=settings.API_V1_STR)
+app.include_router(chat_router.router, prefix="/api/v1")
 app.include_router(supplementary_governance.router, prefix=settings.API_V1_STR)
 
 @app.get("/")
