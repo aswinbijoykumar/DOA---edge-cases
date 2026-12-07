@@ -18,31 +18,27 @@ import { api } from '../services/api';
 
 const ROLE_PROMPTS = {
   DEPT_OWNER: [
-    "What is the status of my change requests?",
-    "Explain Rule #245 and its authority chain",
+    "What is the status of my change queue ?",
+    "Explain decision rule and its authority chain",
     "Who approves unbudgeted assets up to USD 500,000?",
-    "What does BRPC and ICAAP mean?",
     "What is the mandatory checklist before submitting a proposal?"
   ],
   REVIEWER: [
     "Which rules require Central Bank (CBB) approval?",
-    "What does BRPC, GNRC, and E2 mean?",
     "Explain Rule #239 year-end financial statements",
-    "What is the status of my change requests?",
+    "What is the status of my change queue ?",
     "Where can I find the side-by-side diff comparison?"
   ],
   APPROVER: [
     "Which rules require Shareholders or Board approval?",
     "Explain Rule #230 disposal of assets",
-    "What is the status of my change requests?",
-    "What does RAROC and ALCO mean?",
+    "What is the status of my change queue ?",
     "Open the Change Queue for review"
   ],
   DEFAULT: [
-    "What is the status of my change requests?",
-    "Explain Rule #245 and its authority chain",
+    "What is the status of my change queue ?",
+    "Explain decision rule and its authority chain",
     "Who approves third-party liability above USD 50,000?",
-    "What does BRPC, ICAAP, and E2 mean?",
     "What is the mandatory checklist before submitting a proposal?"
   ]
 };
@@ -97,7 +93,7 @@ function FormattedBotMessage({ text, isUser }) {
 const INITIAL_MESSAGE = {
   id: 1,
   sender: 'bot',
-  text: "Hello! I am your **DOA Governance Assistant**.\n\nI can help you with:\n• **DOA Rule & Threshold Lookups** (by keyword, role, or rule `#ID`)\n• **Official ToC Acronyms & Codes** (`BRPC`, `ICAAP`, `E1–E6`, `R1–R5`)\n• **Live Workspace Status** (your submitted proposals & role scope)\n• **Submission Checklists & Navigation**\n\n*Note: I operate strictly in read-only mode to uphold 2LoD compliance.*",
+  text: "HI I am your DOA bot, how can i help with you.",
   sources: [],
   suggested_actions: [],
   timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
@@ -205,7 +201,6 @@ export default function ChatbotWidget({ onNavigate, onInspectRecord, userRole, c
         type="button"
         onClick={() => setIsOpen((prev) => !prev)}
         className="flex items-center justify-center w-12 h-12 bg-[#0b2240] hover:bg-[#13325b] text-white rounded-full shadow-2xl transition-all duration-300 transform hover:scale-105 border border-cyan-500/40 group cursor-pointer shrink-0"
-        title={isOpen ? "Minimize DOA Governance Assistant" : "Open DOA Governance Assistant"}
       >
         <div className="relative">
           <Bot className="w-6 h-6 text-cyan-400 group-hover:rotate-12 transition-transform duration-300" />
@@ -223,10 +218,7 @@ export default function ChatbotWidget({ onNavigate, onInspectRecord, userRole, c
                 <Bot className="w-4 h-4 text-cyan-400" />
               </div>
               <div className="flex items-center gap-1.5">
-                <h3 className="text-sm font-bold tracking-tight text-white">DOA Governance Bot</h3>
-                <span className="text-[9px] font-semibold uppercase px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                  Read-Only
-                </span>
+                <h3 className="text-sm font-bold tracking-tight text-white">DOA Bot</h3>
               </div>
             </div>
 
@@ -373,7 +365,7 @@ export default function ChatbotWidget({ onNavigate, onInspectRecord, userRole, c
                   type="text"
                   value={input}
                   onChange={(e) => setInput(e.target.value)}
-                  placeholder="Ask rule #ID, acronyms (BRPC), thresholds, or your request status..."
+                  placeholder="Type here"
                   disabled={loading}
                   className="flex-1 px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-1 focus:ring-cyan-600 focus:bg-white text-slate-800 placeholder-slate-400"
                 />

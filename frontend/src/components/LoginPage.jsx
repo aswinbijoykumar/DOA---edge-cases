@@ -371,6 +371,11 @@ export default function LoginPage({ onLoginSuccess }) {
 
             {/* ==================== LEFT COLUMN: HEADLINE ==================== */}
             <div className="md:col-span-5 text-center md:text-left pr-0 md:pr-2 select-none relative z-10 space-y-4">
+              <img
+                src={proNexusBrandDark}
+                alt="Pro Nexus"
+                className="h-9 sm:h-11 w-auto object-contain mx-auto md:mx-0"
+              />
               <h1 className="font-serif italic text-3xl sm:text-4xl text-white tracking-wide leading-tight drop-shadow-[0_2px_16px_rgba(56,189,248,0.35)]">
                 Zero <span className="text-cyan-300">Bottlenecks</span>
               </h1>
