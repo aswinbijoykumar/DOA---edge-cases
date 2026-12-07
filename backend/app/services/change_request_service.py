@@ -6,6 +6,12 @@ from sqlalchemy.orm import Session
 from app.database.models import ChangeRequest, DOARecord, User
 from app.schemas.schemas import ChangeRequestCreate, ActionDecision
 from app.services.audit_service import log_audit
+from app.services.email_notification_service import (
+    notify_proposal_submitted,
+    notify_chain_action,
+    notify_all_authorities_approved,
+    notify_proposal_published,
+)
 from app.services.version_service import (
     record_to_dict,
     archive_current_version_as_historical,
@@ -214,6 +220,7 @@ def create_change_request(
         new_value={"id": cr.id, "type": cr.request_type, "entity_id": effective_entity_id, "proposed": data.proposed_value},
         comment=f"Change Request {cr.id} submitted for {cr.request_type}"
     )
+    notify_proposal_submitted(db, cr, current_user)
     db.commit()
     db.refresh(cr)
     return cr
@@ -287,6 +294,15 @@ def approve_change_request(
         new_value={"status": cr.status, "decision_comment": decision.comment},
         comment=f"Change request {cr.id} approved by {admin_user.email}"
     )
+    notify_chain_action(
+        db,
+        cr,
+        admin_user,
+        outcome="approved",
+        action_detail="approved the proposal",
+        comment=decision.comment,
+    )
+    notify_all_authorities_approved(db, cr, admin_user)
     db.commit()
     db.refresh(cr)
     return cr
@@ -334,6 +350,14 @@ def reject_change_request(
         old_value=old_val,
         new_value={"status": cr.status, "decision_comment": decision.comment},
         comment=f"Change request {cr.id} rejected by {admin_user.email}"
+    )
+    notify_chain_action(
+        db,
+        cr,
+        admin_user,
+        outcome="rejected",
+        action_detail="rejected the proposal",
+        comment=decision.comment,
     )
     db.commit()
     db.refresh(cr)
@@ -518,6 +542,7 @@ def publish_change_request(
             comment=f"DOA #{target_doa.id} retired/archived via {cr.id}"
         )
 
+    notify_proposal_published(db, cr, admin_user)
     db.commit()
     db.refresh(cr)
     return cr

@@ -58,11 +58,18 @@ async function request(endpoint, options = {}) {
       throw err;
     }
 
-    if (res.status === 204) {
-      return null;
+    const data = res.status === 204 ? null : await res.json();
+
+    if (
+      typeof window !== 'undefined' &&
+      options.method?.toUpperCase() === 'POST' &&
+      !endpoint.startsWith('/auth') &&
+      !endpoint.startsWith('/chatbot')
+    ) {
+      window.dispatchEvent(new Event('doa-emails-updated'));
     }
 
-    return await res.json();
+    return data;
   } catch (error) {
     console.error(`API Request Error [${endpoint}]:`, error);
     throw error;
@@ -532,6 +539,23 @@ export const api = {
   },
   async getGovernanceFindings() {
     return await request('/supplementary/findings');
+  },
+
+  // =========================================================================
+  // IN-APP COMPANY EMAIL NOTIFICATIONS
+  // =========================================================================
+  async getEmails() {
+    return await request('/emails');
+  },
+  async markEmailRead(emailId) {
+    return await request(`/emails/${emailId}/read`, {
+      method: 'POST'
+    });
+  },
+  async markAllEmailsRead() {
+    return await request('/emails/read-all', {
+      method: 'POST'
+    });
   }
 };
 

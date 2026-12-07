@@ -277,3 +277,31 @@ class ChatbotQueryResponse(BaseModel):
     sources: List[ChatbotSource] = []
     suggested_actions: List[ChatbotAction] = []
     is_guardrail_triggered: bool = False
+
+
+# Internal Company Email Notification Schemas
+class InternalEmailRead(BaseModel):
+    id: int
+    recipient_email: str
+    sender_name: str
+    sender_email: str
+    subject: str
+    message: str
+    body: Optional[str] = ""
+    stage: str
+    step_label: str
+    stage_label: str
+    cta_label: str
+    target_tab: str
+    cr_id: Optional[str] = None
+    is_read: bool
+    created_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+class InternalEmailListResponse(BaseModel):
+    emails: List[InternalEmailRead]
+    unread_count: int
+    total_count: int

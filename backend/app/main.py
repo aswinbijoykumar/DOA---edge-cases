@@ -15,7 +15,8 @@ from app.api import (
     system_admin,
     roles_workflows,
     chatbot,
-    supplementary_governance
+    supplementary_governance,
+    emails
 )
 from app.database import supplementary_models  # Ensure supplementary tables are registered
 
@@ -56,6 +57,7 @@ app.include_router(doa_admin.router, prefix=settings.API_V1_STR)
 app.include_router(system_admin.router, prefix=settings.API_V1_STR)
 app.include_router(chatbot.router, prefix=settings.API_V1_STR)
 app.include_router(supplementary_governance.router, prefix=settings.API_V1_STR)
+app.include_router(emails.router, prefix=settings.API_V1_STR)
 
 @app.get("/")
 def root():
@@ -72,9 +74,10 @@ def health():
 def startup_event():
     # Automatically seed users, DOAs, and change requests if the database is empty
     from app.database.database import SessionLocal
-    from app.database.models import User
+    from app.database.models import User, InternalEmail
     from app.seed import seed_database
     from app.seed_supplementary import seed_supplementary_data
+    from app.services.email_notification_service import seed_internal_emails
 
     db = SessionLocal()
     try:
@@ -84,6 +87,9 @@ def startup_event():
             seed_database()
             seed_supplementary_data()
             print("[RENDER STARTUP] Seeding completed successfully.")
+        if db.query(InternalEmail).count() == 0:
+            seeded_count = seed_internal_emails(db)
+            print(f"[STARTUP] Seeded {seeded_count} synthesized internal email notifications.")
     except Exception as e:
         print(f"[RENDER STARTUP] Seeding check error: {e}")
     finally:
