@@ -194,3 +194,23 @@ class HREmployee(Base):
     acting_authority_email = Column(String(255), nullable=True)
     acting_valid_until = Column(String(50), nullable=True)
     last_synced_at = Column(DateTime(timezone=True), default=utcnow)
+
+
+class InternalEmail(Base):
+    __tablename__ = "internal_emails"
+
+    id = Column(Integer, primary_key=True, index=True)
+    recipient_email = Column(String(255), index=True, nullable=False)
+    sender_name = Column(String(255), nullable=False, default="DOA Workflow Engine")
+    sender_email = Column(String(255), nullable=False, default="noreply-doa@pronexus-governance.com")
+    subject = Column(String(500), nullable=False)
+    message = Column(Text, nullable=False)
+    body = Column(Text, nullable=True, default="")
+    stage = Column(String(50), nullable=False)
+    step_label = Column(String(50), nullable=False, default="1st Email")
+    stage_label = Column(String(100), nullable=False, default="Proposal Submitted")
+    cta_label = Column(String(150), nullable=False, default="Click here to view and action")
+    target_tab = Column(String(50), nullable=False, default="queue")
+    cr_id = Column(String(50), index=True, nullable=True)
+    is_read = Column(Boolean, default=False, nullable=False)
+    created_at = Column(DateTime(timezone=True), default=utcnow)

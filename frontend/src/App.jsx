@@ -3716,6 +3716,7 @@ export default function App() {
           isOpen={showEmailModal}
           onClose={() => setShowEmailModal(false)}
           currentUser={currentUser}
+          changeRequests={changeRequests}
           onNavigateTab={(tabId) => {
             setActiveTab(tabId);
             setSelectedRecord(null);

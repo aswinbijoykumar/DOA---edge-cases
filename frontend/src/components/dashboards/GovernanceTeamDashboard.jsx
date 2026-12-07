@@ -45,6 +45,7 @@ import doaHeroBg from '../../assets/doa-hero-harbour.svg';
 import proNexusBrand from '../../assets/pro-nexus-brand.png';
 import UserProfilePill from '../common/UserProfilePill';
 import OrgChartModal from '../common/OrgChartModal';
+import CompanyEmailModal from '../common/CompanyEmailModal';
 import { getUserProfile } from '../../data/orgHierarchy';
 
 
@@ -69,6 +70,7 @@ export default function GovernanceTeamDashboard({
   // 'dashboard' | 'review_queue' | 'impact' | 'change_monitor' | 'published_doa' | 'audit' | 'reports'
   const [activeNav, setActiveNav] = useState('dashboard');
   const [showOrgChartModal, setShowOrgChartModal] = useState(false);
+  const [showEmailModal, setShowEmailModal] = useState(false);
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
 
   const userProfile = getUserProfile(currentUser);
@@ -326,6 +328,7 @@ export default function GovernanceTeamDashboard({
           <UserProfilePill 
             currentUser={currentUser} 
             onOpenOrgChart={() => setShowOrgChartModal(true)} 
+            onOpenEmails={() => setShowEmailModal(true)}
           />
 
           <button
@@ -1432,6 +1435,15 @@ export default function GovernanceTeamDashboard({
         isOpen={showOrgChartModal}
         onClose={() => setShowOrgChartModal(false)}
         initialUser={currentUser}
+      />
+
+      {/* Company Internal Email Notifications */}
+      <CompanyEmailModal
+        isOpen={showEmailModal}
+        onClose={() => setShowEmailModal(false)}
+        currentUser={currentUser}
+        changeRequests={changeRequests}
+        onNavigateTab={(tabId) => setActiveNav(tabId === 'search' ? 'published_doa' : 'review_queue')}
       />
     </div>
   );
