@@ -17,6 +17,7 @@ from app.services.version_service import (
     archive_current_version_as_historical,
     create_published_version_snapshot
 )
+from app.services.vector_store import vector_store
 from app.core.rbac import (
     get_user_permissions,
     assert_domain_write_access,
@@ -223,6 +224,18 @@ def create_change_request(
     notify_proposal_submitted(db, cr, current_user)
     db.commit()
     db.refresh(cr)
+
+    # Sync published/archived DOA rule with Qdrant vector store (non-blocking)
+    try:
+        if cr.request_type == "ADD":
+            vector_store.upsert_doa_records([new_record])
+        elif cr.request_type == "MODIFY":
+            vector_store.upsert_doa_records([target_doa])
+        elif cr.request_type in ["DELETE", "RETIRE"]:
+            vector_store.delete_doa_record(str(target_doa.id))
+    except Exception:
+        pass
+
     return cr
 
 def get_change_requests(
@@ -305,6 +318,18 @@ def approve_change_request(
     notify_all_authorities_approved(db, cr, admin_user)
     db.commit()
     db.refresh(cr)
+
+    # Sync published/archived DOA rule with Qdrant vector store (non-blocking)
+    try:
+        if cr.request_type == "ADD":
+            vector_store.upsert_doa_records([new_record])
+        elif cr.request_type == "MODIFY":
+            vector_store.upsert_doa_records([target_doa])
+        elif cr.request_type in ["DELETE", "RETIRE"]:
+            vector_store.delete_doa_record(str(target_doa.id))
+    except Exception:
+        pass
+
     return cr
 
 def reject_change_request(
@@ -361,6 +386,18 @@ def reject_change_request(
     )
     db.commit()
     db.refresh(cr)
+
+    # Sync published/archived DOA rule with Qdrant vector store (non-blocking)
+    try:
+        if cr.request_type == "ADD":
+            vector_store.upsert_doa_records([new_record])
+        elif cr.request_type == "MODIFY":
+            vector_store.upsert_doa_records([target_doa])
+        elif cr.request_type in ["DELETE", "RETIRE"]:
+            vector_store.delete_doa_record(str(target_doa.id))
+    except Exception:
+        pass
+
     return cr
 
 def publish_change_request(
@@ -545,4 +582,16 @@ def publish_change_request(
     notify_proposal_published(db, cr, admin_user)
     db.commit()
     db.refresh(cr)
+
+    # Sync published/archived DOA rule with Qdrant vector store (non-blocking)
+    try:
+        if cr.request_type == "ADD":
+            vector_store.upsert_doa_records([new_record])
+        elif cr.request_type == "MODIFY":
+            vector_store.upsert_doa_records([target_doa])
+        elif cr.request_type in ["DELETE", "RETIRE"]:
+            vector_store.delete_doa_record(str(target_doa.id))
+    except Exception:
+        pass
+
     return cr

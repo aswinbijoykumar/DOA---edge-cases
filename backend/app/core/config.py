@@ -29,6 +29,13 @@ class Settings(BaseSettings):
     GROQ_BASE_URL: str = "https://api.groq.com/openai/v1"
     CHATBOT_USE_LLM: bool = True
 
+    # Qdrant Vector DB & Embeddings
+    QDRANT_PATH: str = "./qdrant_db"
+    QDRANT_URL: str = ""
+    QDRANT_COLLECTION: str = "doa_governance_kb"
+    EMBEDDING_MODEL: str = "BAAI/bge-small-en-v1.5"
+    QDRANT_ENABLED: bool = True
+
     @property
     def cors_origins_list(self) -> List[str]:
         return [origin.strip() for origin in self.CORS_ORIGINS.split(",") if origin.strip()]

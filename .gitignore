@@ -44,3 +44,6 @@ __pycache__/
 *.db
 *.sqlite3
 
+# Local Qdrant vector storage
+qdrant_db/
+

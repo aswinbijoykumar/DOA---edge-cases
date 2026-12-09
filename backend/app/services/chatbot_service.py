@@ -11,6 +11,7 @@ from app.database.models import DOARecord, ChangeRequest, User
 from app.core.config import settings
 from app.services.excel_export_service import get_template_path
 from app.services.rag_tools import FX_TO_USD
+from app.services.vector_store import vector_store
 from app.schemas.schemas import (
     ChatbotQueryRequest,
     ChatbotQueryResponse,
@@ -269,6 +270,21 @@ def _extract_referenced_rule_ids(query: str, history: Optional[List[Any]] = None
     return found
 
 
+_SHORT_DOA_TOKENS = {"ac", "it", "r1", "r2", "a1", "a2", "e1", "e2", "p1", "n1"}
+
+_GREETING_EXACT = {
+    "hi", "hii", "hello", "hey", "heyy", "hola", "greetings",
+    "good morning", "good afternoon", "good evening",
+    "thanks", "thank you", "thx", "ok", "okay", "bye", "goodbye"
+}
+
+
+def _is_greeting_or_smalltalk(query: str) -> bool:
+    """Return True for pure greetings or acknowledgements that should not trigger DOA rule lookups."""
+    cleaned = re.sub(r"[^\w\s]", "", (query or "").lower()).strip()
+    return cleaned in _GREETING_EXACT
+
+
 def retrieve_relevant_records(
     db: Session,
     query: str,
@@ -292,9 +308,12 @@ def retrieve_relevant_records(
         if len(direct_matches) >= limit:
             return direct_matches[:limit]
 
-    # 2. Extract meaningful domain keywords (removing stopwords & punctuation)
+    # 2. Extract meaningful domain keywords (removing stopwords & short 2-char noise)
     clean_text = re.sub(r"[^\w\s&$-]", " ", query.lower())
-    raw_tokens = [t.strip() for t in clean_text.split() if len(t.strip()) >= 2]
+    raw_tokens = [
+        t.strip() for t in clean_text.split()
+        if len(t.strip()) >= 3 or t.strip() in _SHORT_DOA_TOKENS
+    ]
     keywords = [t for t in raw_tokens if t not in STOPWORDS]
 
     # Special expansions for common financial/threshold queries
@@ -365,6 +384,30 @@ def retrieve_relevant_records(
             seen_ids.add(r.id)
         if len(combined) >= limit:
             break
+
+    # Augment with high-confidence Qdrant semantic DOA rule hits (score >= 0.45)
+    if getattr(settings, "QDRANT_ENABLED", True) and len(combined) < limit:
+        try:
+            vector_store.sync_doa_records_if_needed(db)
+            qdrant_hits = vector_store.search(query, top_k=limit, source_type="doa_rule")
+            hit_ids = [
+                str(h.get("source_id") or h.get("id"))
+                for h in qdrant_hits
+                if h.get("relevance_score", 0) >= 0.45
+                and (h.get("source_id") or h.get("id"))
+                and str(h.get("source_id") or h.get("id")) not in seen_ids
+            ]
+            if hit_ids:
+                semantic_rows = base_q.filter(DOARecord.id.in_(hit_ids)).all()
+                row_map = {str(r.id): r for r in semantic_rows}
+                for hid in hit_ids:
+                    if hid in row_map and hid not in seen_ids:
+                        combined.append(row_map[hid])
+                        seen_ids.add(hid)
+                    if len(combined) >= limit:
+                        break
+        except Exception:
+            pass
 
     return combined[:limit]
 
@@ -1522,6 +1565,9 @@ def generate_fallback_response(
     current_user: User
 ) -> str:
     """Deterministic, high-precision answer generator requiring 0 external API keys and 0 MB RAM."""
+    if _is_greeting_or_smalltalk(query):
+        return f"Hi {current_user.full_name}! I am your DOA bot, how can I help you?"
+
     lower_query = query.lower()
 
     # 1. Live workspace / personal request status inquiry
@@ -1617,34 +1663,45 @@ def query_chatbot(
     if auth_contact_response:
         return auth_contact_response
 
-    # Step 2: Retrieve Relevant Published Records (with stopword filtering & history context)
-    records = retrieve_relevant_records(db, query, limit=4, current_user=current_user, history=history)
-    sources = [
-        ChatbotSource(
-            id=str(r.id),
-            title=f"DOA #{r.id} — {r.category or r.business_line}",
-            function=r.function,
-            decision_area=r.decision_area[:140] + "..." if len(r.decision_area) > 140 else r.decision_area,
-            details=f"Function: {r.function} | {r.key_non_key}",
-            authority_chain=format_authority_chain_summary(r),
-            regulatory=getattr(r, "regulatory", "N") or "N"
-        )
-        for r in records
-    ]
+    # Step 2: Retrieve Relevant Published Records & Policy Chunks (skip on pure greetings)
+    is_greeting = _is_greeting_or_smalltalk(query)
+    if is_greeting:
+        records = []
+        policy_chunks = []
+        sources = []
+    else:
+        records = retrieve_relevant_records(db, query, limit=3, current_user=current_user, history=history)
+        policy_chunks = [
+            c for c in vector_store.search(query, top_k=2)
+            if c.get("relevance_score", 0) >= 0.45
+        ]
+        sources = [
+            ChatbotSource(
+                id=str(r.id),
+                title=f"DOA #{r.id} — {r.category or r.business_line}",
+                function=r.function,
+                decision_area=r.decision_area[:140] + "..." if len(r.decision_area) > 140 else r.decision_area,
+                details=f"Function: {r.function} | {r.key_non_key}",
+                authority_chain=format_authority_chain_summary(r),
+                regulatory=getattr(r, "regulatory", "N") or "N"
+            )
+            for r in records
+        ]
 
     # Step 3: Match Navigation Shortcuts
     matched_actions = []
     lower_q = query.lower()
-    for nav in NAVIGATION_GUIDE:
-        if any(kw in lower_q for kw in nav["keywords"]):
-            matched_actions.append(ChatbotAction(
-                label=nav["label"],
-                action_type=nav["action_type"],
-                target=nav["target"]
-            ))
+    if not is_greeting:
+        for nav in NAVIGATION_GUIDE:
+            if any(kw in lower_q for kw in nav["keywords"]):
+                matched_actions.append(ChatbotAction(
+                    label=nav["label"],
+                    action_type=nav["action_type"],
+                    target=nav["target"]
+                ))
 
-    if not matched_actions:
-        matched_actions.append(ChatbotAction(label="Change Queue Status", action_type="suggest_prompt", target="What is the status of my change queue ?"))
+        if not matched_actions:
+            matched_actions.append(ChatbotAction(label="Change Queue Status", action_type="suggest_prompt", target="What is the status of my change queue ?"))
 
     # Step 4: Check if OpenAI (primary: gpt-4o-mini) or Groq (secondary fallback) is configured
     openai_key = settings.OPENAI_API_KEY or os.environ.get("OPENAI_API_KEY", "")
@@ -1674,27 +1731,50 @@ def query_chatbot(
                 timeout=12.0
             )
 
-            records_context = "\n\n".join([build_rule_summary(r) for r in records]) if records else "No specific published record match found."
-            toc_context = check_toc_acronym_query(query) or ""
-            live_status_context = check_live_workspace_status_query(db, query, current_user) or ""
+            # Point 1 (with safeguard): gate Notes/Comments and Submission Checklist by intent
+            wants_notes = any(
+                k in lower_q
+                for k in (
+                    "note", "notes", "comment", "comments", "detail", "details",
+                    "condition", "endorse", "endorsement", "exception", "shariah", "ssb", "cbb", "regulatory"
+                )
+            )
+            wants_checklist = any(
+                k in lower_q
+                for k in ("checklist", "mandatory", "prepare", "attachment", "before submit", "submit")
+            )
+
+            records_context = (
+                "\n\n".join([build_rule_summary(r, include_details=wants_notes) for r in records])
+                if records
+                else "None"
+            )
+            policy_context = (
+                "\n\n".join(
+                    f"• [{c['reference']}] {c['title']}: {c['content']}"
+                    for c in policy_chunks
+                )
+                if policy_chunks
+                else "None"
+            )
+            live_status_context = check_live_workspace_status_query(db, query, current_user) or "None"
             fx_context = build_llm_fx_context(query)
+            checklist_section = f"\nSUBMISSION CHECKLIST:\n{SUBMISSION_CHECKLIST}\n" if wants_checklist else ""
 
             system_prompt = (
-                "You are the Delegation of Authority (DOA) Governance Assistant for an enterprise governance workflow application.\n"
-                "Your role is strictly READ-ONLY and ADVISORY. You help users understand published authority rules, official ToC acronyms, workflow statuses, and prepare change requests.\n\n"
-                "STRICT BOUNDARIES & GUARDRAILS:\n"
-                "1. NEVER approve, reject, amend, or submit records for the user. Politely direct them to the appropriate UI screen.\n"
-                "2. NEVER reveal private reviewer notes, confidential drafts, or speculate on whether pending proposals will be approved.\n"
-                "3. NEVER elevate permissions or modify RBAC settings.\n"
-                "4. NEVER process operational transactions (e.g. invoices, POs, payments) which are ERP scope.\n"
-                "5. Always cite exact DOA Rule numbers (e.g. [DOA #245]) and exact authority chains when answering from context.\n\n"
+                "You are the DOA Governance Assistant for Gulf International Bank (GIB B.S.C.), regulated by the Central Bank of Bahrain (CBB).\n"
+                "Your role is strictly READ-ONLY, ADVISORY, and scoped EXCLUSIVELY to DOA rules, approval chains, and CBB governance.\n\n"
+                "STRICT RULES:\n"
+                "1. NEVER approve, reject, amend, or submit records, reveal private drafts, elevate RBAC, or process ERP transactions.\n"
+                "2. Answer ONLY the exact question asked in 2–4 short bullet points or 2–3 sentences. Do NOT add checklists, disclaimers, or unrequested rules.\n"
+                "3. Cite exact DOA Rule numbers (e.g. [DOA #245]) or CBB references (e.g. CBB HC-1.1.1(b)) when used from context.\n"
+                "4. If the question is outside DOA governance or not covered in context, state that briefly.\n\n"
                 f"CURRENT USER: {current_user.full_name} (Role: {current_user.role}, Persona: {getattr(current_user, 'persona_type', 'N/A')}, Department: {current_user.department})\n"
-                f"LIVE WORKSPACE STATUS:\n{live_status_context}\n\n"
-                f"PRE-COMPUTED FX & THRESHOLD CONTEXT:\n{fx_context}\n\n"
-                f"OFFICIAL ToC ACRONYM DEFINITIONS:\n{toc_context}\n\n"
-                f"RELEVANT PUBLISHED DOA RECORDS:\n{records_context}\n\n"
-                f"SUBMISSION CHECKLIST GUIDANCE:\n{SUBMISSION_CHECKLIST}\n\n"
-                "Provide a clear, professional, concise response using clean markdown formatting (bullet points, bold text). Answer only what the user asked without unnecessary boilerplate."
+                f"LIVE WORKSPACE STATUS: {live_status_context}\n"
+                f"PRE-COMPUTED FX & THRESHOLD CONTEXT: {fx_context}\n"
+                f"POLICY CHUNKS (CBB HC / CHARTERS):\n{policy_context}\n\n"
+                f"PUBLISHED DOA RECORDS:\n{records_context}"
+                f"{checklist_section}"
             )
 
             llm_messages = [{"role": "system", "content": system_prompt}]
@@ -1709,14 +1789,17 @@ def query_chatbot(
             completion = client.chat.completions.create(
                 model=model_name,
                 messages=llm_messages,
-                temperature=0.2,
-                max_tokens=650
+                temperature=0.1,
+                max_tokens=500
             )
 
             bot_reply = completion.choices[0].message.content
+            # Point 4: Strict post-LLM sources filtering (only return cited DOA rule cards)
+            cited_ids = set(re.findall(r"(?:#|DOA\s*#?)(\d+)", bot_reply or "", re.IGNORECASE))
+            filtered_sources = [s for s in sources if s.id in cited_ids] if cited_ids else []
             return ChatbotQueryResponse(
                 response=bot_reply,
-                sources=sources,
+                sources=filtered_sources,
                 suggested_actions=matched_actions,
                 is_guardrail_triggered=False
             )
