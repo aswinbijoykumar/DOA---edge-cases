@@ -374,13 +374,10 @@ export default function LoginPage({ onLoginSuccess }) {
               <img
                 src={proNexusBrandDark}
                 alt="Pro Nexus"
-                className="h-9 sm:h-11 w-auto object-contain mx-auto md:mx-0"
+                className="h-16 sm:h-20 w-auto object-contain mx-auto md:mx-0"
               />
-              <h1 className="font-serif italic text-3xl sm:text-4xl text-white tracking-wide leading-tight drop-shadow-[0_2px_16px_rgba(56,189,248,0.35)]">
-                Zero <span className="text-cyan-300">Bottlenecks</span>
-              </h1>
-              <p className="text-xs text-slate-300/90 leading-relaxed max-w-xs mx-auto md:mx-0">
-                Streamlined Delegation of Authority workflows with role-scoped signoffs and real-time compliance tracking.
+              <p className="text-sm sm:text-base text-slate-200 leading-relaxed max-w-xs mx-auto md:mx-0 font-medium">
+                Your one stop for all your DOA needs
               </p>
             </div>
 
@@ -473,9 +470,6 @@ export default function LoginPage({ onLoginSuccess }) {
                           <h2 className="text-lg sm:text-xl font-black text-slate-900 tracking-tight">
                             Sign In
                           </h2>
-                          <p className="text-[11px] text-slate-500 font-medium">
-                            Access your governance workspace
-                          </p>
                         </div>
                       </div>
                     </div>
@@ -896,7 +890,7 @@ export default function LoginPage({ onLoginSuccess }) {
 
       {/* Footer: Pro Nexus Copyright (Always visible, shrink-0, not cut off) */}
       <footer className="w-full text-center py-2.5 text-[11px] text-slate-400/80 font-medium z-20 shrink-0 border-t border-teal-500/10 bg-[#071C2B]/60 backdrop-blur-xs">
-        &copy; 2026 Pro Nexus. All rights reserved. &bull; Enterprise Delegation of Authority Platform
+        &copy; 2026 Pro Nexus. All rights reserved.
       </footer>
 
     </div>

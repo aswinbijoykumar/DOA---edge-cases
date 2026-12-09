@@ -61,9 +61,6 @@ export default function OrgChartModal({ isOpen, onClose, initialUser }) {
               <h3 className="text-sm sm:text-base font-bold tracking-tight text-white">
                 Organization Hierarchy
               </h3>
-              <p className="text-[11px] text-slate-300">
-                Reporting structure &amp; chain of command
-              </p>
             </div>
           </div>
 
@@ -83,8 +80,7 @@ export default function OrgChartModal({ isOpen, onClose, initialUser }) {
           {reportsToManager && (
             <div className="flex flex-col items-center">
               <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1.5 flex items-center gap-1">
-                <ArrowUp className="h-2.5 w-2.5 text-indigo-500" />
-                <span>Reports To (Manager)</span>
+                <span>Reports To</span>
               </div>
               
               <div 
@@ -119,9 +115,6 @@ export default function OrgChartModal({ isOpen, onClose, initialUser }) {
                     <h4 className="text-xs font-bold text-slate-900 truncate group-hover:text-indigo-600 transition-colors">
                       {reportsToManager.name}
                     </h4>
-                    <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200/60 shrink-0">
-                      Manager
-                    </span>
                   </div>
                   <p className="text-[11px] text-slate-500 truncate">
                     {reportsToManager.designation || reportsToManager.role}
@@ -157,9 +150,6 @@ export default function OrgChartModal({ isOpen, onClose, initialUser }) {
                     <h3 className="text-sm font-black text-slate-900 tracking-tight truncate">
                       {currentPerson.name}
                     </h3>
-                    <span className="px-2 py-0.5 rounded-full text-[9px] font-extrabold uppercase bg-indigo-600 text-white shadow-2xs shrink-0">
-                      Focus
-                    </span>
                   </div>
                   <p className="text-xs font-bold text-indigo-600 mt-0.5 truncate">
                     {currentPerson.designation}
