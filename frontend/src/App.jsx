@@ -1655,7 +1655,7 @@ export default function App() {
 
       {/* Main Header */}
       <header ref={mainHeaderRef} className="bg-white border-b border-slate-200 sticky top-0 z-30 shadow-sm">
-        <div className={`${currentUser?.role === 'NORMAL_USER' ? 'max-w-5xl' : 'max-w-7xl'} mx-auto px-4 sm:px-6 lg:px-8`}>
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex flex-col md:flex-row md:items-center md:justify-between py-2 gap-2.5">
             
             {/* Pro Nexus Branding */}
@@ -1728,6 +1728,41 @@ export default function App() {
                   setActiveTab('request');
                   setActionMode('Add');
                 }}
+                onOpenSearchPolicy={(item) => {
+                  setActiveTab('search');
+                  const rawNo = String(item?.no || item?.id || '').replace(/^#/, '').trim();
+                  const areaText = (item?.decisionArea || '').toLowerCase().trim();
+                  let matched = null;
+                  if (rawNo) {
+                    matched = doaRecords.find(
+                      (r) => String(r.id) === rawNo || String(r.no || '').replace(/^#/, '') === rawNo
+                    );
+                  }
+                  if (!matched && areaText) {
+                    matched =
+                      doaRecords.find((r) => (r.decisionArea || '').toLowerCase().trim() === areaText) ||
+                      doaRecords.find(
+                        (r) =>
+                          (r.decisionArea || '').toLowerCase().includes(areaText) ||
+                          areaText.includes((r.decisionArea || '').toLowerCase())
+                      );
+                  }
+                  if (matched) {
+                    setSelectedRecord(matched);
+                  } else {
+                    setSelectedRecord({
+                      id: rawNo || item?.id || 'N/A',
+                      decisionArea: item?.decisionArea || 'Delegation of Authority Policy',
+                      parentFunction: item?.function || item?.department || 'Finance',
+                      function: item?.function || item?.department || 'Finance',
+                      category: item?.department || item?.function || 'Corporate Governance',
+                      keyNonKey: 'Key',
+                      regulatory: 'N',
+                      compositeAuthority: item?.authorityChain || 'BoD (A) ← ExCom (E) ← GCEO (R)',
+                      lastUpdateDate: item?.lastUpdateDate || '10-11-26'
+                    });
+                  }
+                }}
               />
             )}
 
@@ -1768,6 +1803,41 @@ export default function App() {
                 onNewRequest={() => {
                   setActiveTab('request');
                   setActionMode('Add');
+                }}
+                onOpenSearchPolicy={(item) => {
+                  setActiveTab('search');
+                  const rawNo = String(item?.no || item?.id || '').replace(/^#/, '').trim();
+                  const areaText = (item?.decisionArea || '').toLowerCase().trim();
+                  let matched = null;
+                  if (rawNo) {
+                    matched = doaRecords.find(
+                      (r) => String(r.id) === rawNo || String(r.no || '').replace(/^#/, '') === rawNo
+                    );
+                  }
+                  if (!matched && areaText) {
+                    matched =
+                      doaRecords.find((r) => (r.decisionArea || '').toLowerCase().trim() === areaText) ||
+                      doaRecords.find(
+                        (r) =>
+                          (r.decisionArea || '').toLowerCase().includes(areaText) ||
+                          areaText.includes((r.decisionArea || '').toLowerCase())
+                      );
+                  }
+                  if (matched) {
+                    setSelectedRecord(matched);
+                  } else {
+                    setSelectedRecord({
+                      id: rawNo || item?.id || 'N/A',
+                      decisionArea: item?.decisionArea || 'Delegation of Authority Policy',
+                      parentFunction: item?.function || item?.department || 'Finance',
+                      function: item?.function || item?.department || 'Finance',
+                      category: item?.department || item?.function || 'Corporate Governance',
+                      keyNonKey: 'Key',
+                      regulatory: 'N',
+                      compositeAuthority: item?.authorityChain || 'BoD (A) ← ExCom (E) ← GCEO (R)',
+                      lastUpdateDate: item?.lastUpdateDate || '10-11-26'
+                    });
+                  }
                 }}
               />
             )}

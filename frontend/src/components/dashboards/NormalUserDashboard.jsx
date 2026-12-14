@@ -149,7 +149,8 @@ function AutoScrollingOverviewTable({
   items,
   columns,
   renderCells,
-  hoverRowClass = 'hover:bg-teal-50/30'
+  hoverRowClass = 'hover:bg-teal-50/30',
+  onRowClick = null
 }) {
   const scrollRef = useRef(null);
   const isPausedRef = useRef(false);
@@ -270,7 +271,11 @@ function AutoScrollingOverviewTable({
               </colgroup>
               <tbody className="divide-y divide-slate-100 text-xs">
                 {loopItems.map((item, idx) => (
-                  <tr key={idx} className={`${hoverRowClass} transition-colors`}>
+                  <tr
+                    key={idx}
+                    onClick={onRowClick ? () => onRowClick(item) : undefined}
+                    className={`${hoverRowClass} transition-colors ${onRowClick ? 'cursor-pointer' : ''}`}
+                  >
                     {renderCells(item)}
                   </tr>
                 ))}
@@ -288,6 +293,7 @@ export default function NormalUserDashboard({
   currentUser, 
   onNavigateTab, 
   onNewRequest,
+  onOpenSearchPolicy,
   kpis,
   pendingQueueCount = 0,
   activeTab = 'overview'
@@ -871,7 +877,7 @@ export default function NormalUserDashboard({
             </div>
           </div>
 
-          {/* Side-by-Side Auto-Scrolling Tables (Frequently visited + DOA amendments in the past 30 days) */}
+          {/* Side-by-Side Auto-Scrolling Tables (Frequently visited + DOA amendments in the last 30 days) */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             {/* Left Card: Frequently visited */}
             <AutoScrollingOverviewTable
@@ -883,6 +889,7 @@ export default function NormalUserDashboard({
               }
               items={DEMO_FREQUENTLY_VISITED_AREAS}
               hoverRowClass="hover:bg-indigo-50/30"
+              onRowClick={onOpenSearchPolicy}
               columns={[
                 { key: 'no', label: 'No', widthClass: 'w-[16%]', alignClass: 'text-center' },
                 { key: 'decisionArea', label: 'Decision area', widthClass: 'w-[60%]' },
@@ -903,9 +910,9 @@ export default function NormalUserDashboard({
               )}
             />
 
-            {/* Right Card: DOA amendments in the past 30 days */}
+            {/* Right Card: DOA amendments in the last 30 days */}
             <AutoScrollingOverviewTable
-              title="DOA amendments in the past 30 days"
+              title="DOA amendments in the last 30 days"
               icon={
                 <div className="w-6 h-6 rounded-lg bg-teal-500/20 border border-teal-400/30 flex items-center justify-center shrink-0">
                   <FileSpreadsheet className="h-3.5 w-3.5 text-teal-300" />
@@ -913,6 +920,7 @@ export default function NormalUserDashboard({
               }
               items={DEMO_LATEST_AMENDMENTS}
               hoverRowClass="hover:bg-teal-50/30"
+              onRowClick={onOpenSearchPolicy}
               columns={[
                 { key: 'no', label: 'No', widthClass: 'w-[11%]', alignClass: 'text-center' },
                 { key: 'decisionArea', label: 'Decision area', widthClass: 'w-[33%]' },

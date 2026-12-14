@@ -88,6 +88,7 @@ export default function DoaGovernanceDashboard({ className = '' }) {
   // KPI Metrics for Donut Centers
   // --------------------------------------------------------------------------
   const totalDecisions = filteredRecords.length;
+  const distinctFunctions = new Set(filteredRecords.map(r => r.function)).size;
   const regulatedCount = filteredRecords.filter(r => r.regulated === 'Y').length;
   const regulatedPct = totalDecisions > 0 ? ((regulatedCount / totalDecisions) * 100).toFixed(0) : '0';
   const distinctSubprocesses = new Set(filteredRecords.map(r => r.subprocess)).size;
@@ -211,17 +212,10 @@ export default function DoaGovernanceDashboard({ className = '' }) {
       {/* Main Container */}
       <div className="relative z-10 p-4 sm:p-5 space-y-5">
 
-        {/* Top Control Bar: Title, Breadcrumbs, & 3 Clean Filter Controls */}
-        <div className="bg-white/85 backdrop-blur-md border border-sky-200/90 rounded-2xl p-4 sm:p-5 shadow-sm space-y-4">
-          
-          {/* Header */}
-          <div className="flex items-center pb-3 border-b border-sky-100">
-            <h2 className="text-sm sm:text-base font-black text-slate-900 tracking-tight">
-              Delegation of Authority Governance &amp; Analytics
-            </h2>
-          </div>
+        {/* Top Control Bar: 3 Clean Filter Controls */}
+        <div className="bg-white/85 backdrop-blur-md border border-sky-200/90 rounded-2xl p-4 sm:p-5 shadow-sm">
 
-          {/* Clean 3-Filter Row: Function | Regulatory Parameter | Subprocess | Reset */}
+          {/* Clean 3-Filter Row: Function | Subprocess | Regulatory Parameter | Reset */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-10 gap-3 items-end">
             
             {/* Filter a: Function */}
@@ -241,24 +235,7 @@ export default function DoaGovernanceDashboard({ className = '' }) {
               </select>
             </div>
 
-            {/* Filter b: Regulatory Parameter */}
-            <div className="lg:col-span-3 space-y-1">
-              <label className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
-                <ShieldCheck className="h-3.5 w-3.5 text-teal-600" />
-                Regulatory Parameter
-              </label>
-              <select
-                value={selectedRegulated}
-                onChange={(e) => setSelectedRegulated(e.target.value)}
-                className="w-full text-xs sm:text-sm font-semibold border border-slate-200 rounded-xl p-2.5 bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-500 transition-all cursor-pointer shadow-2xs"
-              >
-                <option value="All">All Parameters</option>
-                <option value="Y">Regulated (Yes)</option>
-                <option value="N">Non-Regulated (No)</option>
-              </select>
-            </div>
-
-            {/* Filter c: Subprocess */}
+            {/* Filter b: Subprocess */}
             <div className="lg:col-span-3 space-y-1">
               <label className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
                 <Layers className="h-3.5 w-3.5 text-purple-600" />
@@ -273,6 +250,23 @@ export default function DoaGovernanceDashboard({ className = '' }) {
                 {availableSubprocesses.map(sp => (
                   <option key={sp} value={sp}>{sp}</option>
                 ))}
+              </select>
+            </div>
+
+            {/* Filter c: Regulatory Parameter */}
+            <div className="lg:col-span-3 space-y-1">
+              <label className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
+                <ShieldCheck className="h-3.5 w-3.5 text-teal-600" />
+                Regulatory Parameter
+              </label>
+              <select
+                value={selectedRegulated}
+                onChange={(e) => setSelectedRegulated(e.target.value)}
+                className="w-full text-xs sm:text-sm font-semibold border border-slate-200 rounded-xl p-2.5 bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-500 transition-all cursor-pointer shadow-2xs"
+              >
+                <option value="All">All Parameters</option>
+                <option value="Y">Regulated (Yes)</option>
+                <option value="N">Non-Regulated (No)</option>
               </select>
             </div>
 
@@ -311,21 +305,11 @@ export default function DoaGovernanceDashboard({ className = '' }) {
             data={functionDonutData}
             activeId={selectedFunction !== 'All' ? selectedFunction : null}
             onSelect={(id) => setSelectedFunction(prev => prev === id ? 'All' : id)}
-            centerMetric={totalDecisions}
-            centerLabel="Decisions"
+            centerMetric={distinctFunctions}
+            centerLabel={distinctFunctions === 1 ? 'Function' : 'Functions'}
           />
 
-          {/* Donut 2: Regulatory Parameter */}
-          <InteractiveDonutChart
-            title="Regulatory Parameter"
-            data={regulatedDonutData}
-            activeId={selectedRegulated !== 'All' ? selectedRegulated : null}
-            onSelect={(id) => setSelectedRegulated(prev => prev === id ? 'All' : id)}
-            centerMetric={`${regulatedPct}%`}
-            centerLabel="Regulated"
-          />
-
-          {/* Donut 3: Subprocess Breakdown */}
+          {/* Donut 2: Subprocess Breakdown */}
           <InteractiveDonutChart
             title="Subprocess Breakdown"
             data={subprocessDonutData}
@@ -333,6 +317,16 @@ export default function DoaGovernanceDashboard({ className = '' }) {
             onSelect={(id) => setSelectedSubprocess(prev => prev === id ? 'All' : id)}
             centerMetric={distinctSubprocesses}
             centerLabel="Subprocesses"
+          />
+
+          {/* Donut 3: Regulatory Parameter */}
+          <InteractiveDonutChart
+            title="Regulatory Parameter"
+            data={regulatedDonutData}
+            activeId={selectedRegulated !== 'All' ? selectedRegulated : null}
+            onSelect={(id) => setSelectedRegulated(prev => prev === id ? 'All' : id)}
+            centerMetric={`${regulatedPct}%`}
+            centerLabel="Regulated"
           />
 
         </div>
