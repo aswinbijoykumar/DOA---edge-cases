@@ -26,6 +26,7 @@ from app.services import doa_service, change_request_service, diff_service
 from app.services.version_service import record_to_dict
 from app.api.change_requests import format_cr_response
 from app.services.audit_service import log_audit
+from app.services.email_notification_service import notify_chain_action
 
 router = APIRouter(tags=["Persona Workflows & Role Hubs"])
 
@@ -212,6 +213,14 @@ def endorse_process_impact(
         new_value={"operational_impact": cr.operational_impact, "status": cr.status},
         comment=f"Process Owner endorsed operational impact for {cr.id}, forwarded to Department Owner"
     )
+    notify_chain_action(
+        db,
+        cr,
+        current_user,
+        outcome="approved",
+        action_detail="endorsed operational impact as Process Owner",
+        comment=impact_text,
+    )
     db.commit()
     db.refresh(cr)
     return format_cr_response(cr)
@@ -322,6 +331,14 @@ def dept_owner_signoff(
         new_value={"decision_comment": cr.decision_comment, "status": cr.status},
         comment=f"Department Owner signed off on {cr.id}, forwarded to 2LoD Reviewer"
     )
+    notify_chain_action(
+        db,
+        cr,
+        current_user,
+        outcome="approved",
+        action_detail="signed off as Department Owner",
+        comment=decision.comment,
+    )
     db.commit()
     db.refresh(cr)
     return format_cr_response(cr)
@@ -419,6 +436,14 @@ def verify_authority_mandate(
         entity="CHANGE_REQUEST",
         record_id=cr.id,
         comment=f"Charter mandate verified for {cr.id}"
+    )
+    notify_chain_action(
+        db,
+        cr,
+        current_user,
+        outcome="approved",
+        action_detail="verified charter mandate as Authority Owner",
+        comment=decision.comment,
     )
     db.commit()
     db.refresh(cr)
@@ -537,6 +562,14 @@ def reviewer_recommendation(
         record_id=cr.id,
         new_value={"decision_comment": cr.decision_comment, "status": cr.status},
         comment=f"2LoD Reviewer recommended {cr.id}, cleared for Executive Approver"
+    )
+    notify_chain_action(
+        db,
+        cr,
+        current_user,
+        outcome="approved",
+        action_detail="submitted risk review recommendation",
+        comment=decision.comment,
     )
     db.commit()
     db.refresh(cr)

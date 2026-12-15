@@ -50,6 +50,7 @@ import doaHeroBg from '../../assets/doa-hero-harbour.svg';
 import proNexusBrand from '../../assets/pro-nexus-brand.png';
 import UserProfilePill from '../common/UserProfilePill';
 import OrgChartModal from '../common/OrgChartModal';
+import CompanyEmailModal from '../common/CompanyEmailModal';
 import { getUserProfile } from '../../data/orgHierarchy';
 import InitiateProposalModal from './InitiateProposalModal';
 import { mockDoaData, functionTaxonomy as defaultFunctionTaxonomy } from '../../data/doaData';
@@ -75,6 +76,7 @@ export default function DoaAdminDashboard({
   // 'dashboard' | 'repository' | 'decision_areas' | 'queue' | 'taxonomy' | 'workflows' | 'publication' | 'versions' | 'audit_trail'
   const [activeNav, setActiveNav] = useState('dashboard');
   const [showOrgChartModal, setShowOrgChartModal] = useState(false);
+  const [showEmailModal, setShowEmailModal] = useState(false);
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
 
   // Prototype Proposals State (Full Prototypic Capability for Client Demos)
@@ -537,6 +539,7 @@ export default function DoaAdminDashboard({
           <UserProfilePill 
             currentUser={currentUser} 
             onOpenOrgChart={() => setShowOrgChartModal(true)} 
+            onOpenEmails={() => setShowEmailModal(true)}
           />
 
           <button
@@ -2124,6 +2127,15 @@ export default function DoaAdminDashboard({
         isOpen={showOrgChartModal}
         onClose={() => setShowOrgChartModal(false)}
         initialUser={currentUser}
+      />
+
+      {/* Company Internal Email Notifications */}
+      <CompanyEmailModal
+        isOpen={showEmailModal}
+        onClose={() => setShowEmailModal(false)}
+        currentUser={currentUser}
+        changeRequests={combinedChangeRequests}
+        onNavigateTab={(tabId) => setActiveNav(tabId === 'search' ? 'repository' : 'queue')}
       />
 
       {/* Initiate Proposal Studio Modal (Prototype Demonstration) */}
