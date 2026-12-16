@@ -30,7 +30,8 @@ const COLORS = {
   ]
 };
 
-export default function DoaGovernanceDashboard({ className = '' }) {
+export default function DoaGovernanceDashboard({ className = '', layout = 'horizontal' }) {
+  const isVertical = layout === 'vertical';
   // Master records
   const [records] = useState(DOA_ANALYTICS_DATASET);
 
@@ -88,6 +89,7 @@ export default function DoaGovernanceDashboard({ className = '' }) {
   // KPI Metrics for Donut Centers
   // --------------------------------------------------------------------------
   const totalDecisions = filteredRecords.length;
+  const distinctFunctions = new Set(filteredRecords.map(r => r.function)).size;
   const regulatedCount = filteredRecords.filter(r => r.regulated === 'Y').length;
   const regulatedPct = totalDecisions > 0 ? ((regulatedCount / totalDecisions) * 100).toFixed(0) : '0';
   const distinctSubprocesses = new Set(filteredRecords.map(r => r.subprocess)).size;
@@ -211,21 +213,14 @@ export default function DoaGovernanceDashboard({ className = '' }) {
       {/* Main Container */}
       <div className="relative z-10 p-4 sm:p-5 space-y-5">
 
-        {/* Top Control Bar: Title, Breadcrumbs, & 3 Clean Filter Controls */}
-        <div className="bg-white/85 backdrop-blur-md border border-sky-200/90 rounded-2xl p-4 sm:p-5 shadow-sm space-y-4">
-          
-          {/* Header */}
-          <div className="flex items-center pb-3 border-b border-sky-100">
-            <h2 className="text-sm sm:text-base font-black text-slate-900 tracking-tight">
-              Delegation of Authority Governance &amp; Analytics
-            </h2>
-          </div>
+        {/* Top Control Bar: 3 Clean Filter Controls */}
+        <div className="bg-white/85 backdrop-blur-md border border-sky-200/90 rounded-2xl p-4 sm:p-5 shadow-sm">
 
-          {/* Clean 3-Filter Row: Function | Regulatory Parameter | Subprocess | Reset */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-10 gap-3 items-end">
+          {/* Clean Filter Row: Function | Subprocess | Regulatory Parameter | Reset */}
+          <div className={isVertical ? 'grid grid-cols-1 sm:grid-cols-2 gap-3 items-end' : 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-10 gap-3 items-end'}>
             
             {/* Filter a: Function */}
-            <div className="lg:col-span-3 space-y-1">
+            <div className={isVertical ? 'space-y-1' : 'lg:col-span-3 space-y-1'}>
               <label className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
                 <Briefcase className="h-3.5 w-3.5 text-blue-600" />
                 Function
@@ -241,25 +236,8 @@ export default function DoaGovernanceDashboard({ className = '' }) {
               </select>
             </div>
 
-            {/* Filter b: Regulatory Parameter */}
-            <div className="lg:col-span-3 space-y-1">
-              <label className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
-                <ShieldCheck className="h-3.5 w-3.5 text-teal-600" />
-                Regulatory Parameter
-              </label>
-              <select
-                value={selectedRegulated}
-                onChange={(e) => setSelectedRegulated(e.target.value)}
-                className="w-full text-xs sm:text-sm font-semibold border border-slate-200 rounded-xl p-2.5 bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-500 transition-all cursor-pointer shadow-2xs"
-              >
-                <option value="All">All Parameters</option>
-                <option value="Y">Regulated (Yes)</option>
-                <option value="N">Non-Regulated (No)</option>
-              </select>
-            </div>
-
-            {/* Filter c: Subprocess */}
-            <div className="lg:col-span-3 space-y-1">
+            {/* Filter b: Subprocess */}
+            <div className={isVertical ? 'space-y-1' : 'lg:col-span-3 space-y-1'}>
               <label className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
                 <Layers className="h-3.5 w-3.5 text-purple-600" />
                 Subprocess
@@ -276,8 +254,25 @@ export default function DoaGovernanceDashboard({ className = '' }) {
               </select>
             </div>
 
+            {/* Filter c: Regulatory Parameter */}
+            <div className={isVertical ? 'space-y-1' : 'lg:col-span-3 space-y-1'}>
+              <label className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
+                <ShieldCheck className="h-3.5 w-3.5 text-teal-600" />
+                Regulatory Parameter
+              </label>
+              <select
+                value={selectedRegulated}
+                onChange={(e) => setSelectedRegulated(e.target.value)}
+                className="w-full text-xs sm:text-sm font-semibold border border-slate-200 rounded-xl p-2.5 bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-500 transition-all cursor-pointer shadow-2xs"
+              >
+                <option value="All">All Parameters</option>
+                <option value="Y">Regulated (Yes)</option>
+                <option value="N">Non-Regulated (No)</option>
+              </select>
+            </div>
+
             {/* Reset Button */}
-            <div className="lg:col-span-1 flex items-end">
+            <div className={isVertical ? 'flex items-end' : 'lg:col-span-1 flex items-end'}>
               <button
                 type="button"
                 onClick={handleResetFilters}
@@ -303,7 +298,7 @@ export default function DoaGovernanceDashboard({ className = '' }) {
         </div>
 
         {/* Primary Visualization: 3 Synchronized Donut Charts */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+        <div className={isVertical ? 'grid grid-cols-1 gap-4' : 'grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5'}>
           
           {/* Donut 1: Function Distribution */}
           <InteractiveDonutChart
@@ -311,8 +306,8 @@ export default function DoaGovernanceDashboard({ className = '' }) {
             data={functionDonutData}
             activeId={selectedFunction !== 'All' ? selectedFunction : null}
             onSelect={(id) => setSelectedFunction(prev => prev === id ? 'All' : id)}
-            centerMetric={totalDecisions}
-            centerLabel="Decisions"
+            centerMetric={distinctFunctions}
+            centerLabel={distinctFunctions === 1 ? 'Function' : 'Functions'}
           />
 
           {/* Donut 2: Regulatory Parameter */}

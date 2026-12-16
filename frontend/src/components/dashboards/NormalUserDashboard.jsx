@@ -149,7 +149,10 @@ function AutoScrollingOverviewTable({
   items,
   columns,
   renderCells,
-  hoverRowClass = 'hover:bg-teal-50/30'
+  hoverRowClass = 'hover:bg-teal-50/30',
+  onRowClick = null,
+  emptyText = 'No records available',
+  heightClass = 'h-[260px]'
 }) {
   const scrollRef = useRef(null);
   const isPausedRef = useRef(false);
@@ -260,22 +263,32 @@ function AutoScrollingOverviewTable({
             onWheel={() => pauseScrolling(1800)}
             onTouchStart={() => pauseScrolling(2200)}
             onPointerDown={() => pauseScrolling(2000)}
-            className="h-[260px] overflow-y-auto overscroll-contain"
+            className={`${heightClass} overflow-y-auto overscroll-contain`}
           >
-            <table className="w-full text-left border-collapse table-fixed">
-              <colgroup>
-                {columns.map((col) => (
-                  <col key={col.key} className={col.widthClass} />
-                ))}
-              </colgroup>
-              <tbody className="divide-y divide-slate-100 text-xs">
-                {loopItems.map((item, idx) => (
-                  <tr key={idx} className={`${hoverRowClass} transition-colors`}>
-                    {renderCells(item)}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            {loopItems.length === 0 ? (
+              <div className="h-full flex items-center justify-center text-xs text-slate-400 font-medium px-4 text-center">
+                {emptyText}
+              </div>
+            ) : (
+              <table className="w-full text-left border-collapse table-fixed">
+                <colgroup>
+                  {columns.map((col) => (
+                    <col key={col.key} className={col.widthClass} />
+                  ))}
+                </colgroup>
+                <tbody className="divide-y divide-slate-100 text-xs">
+                  {loopItems.map((item, idx) => (
+                    <tr
+                      key={idx}
+                      onClick={onRowClick ? () => onRowClick(item) : undefined}
+                      className={`${hoverRowClass} transition-colors ${onRowClick ? 'cursor-pointer' : ''}`}
+                    >
+                      {renderCells(item)}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
           </div>
         </div>
       </div>
@@ -288,7 +301,10 @@ export default function NormalUserDashboard({
   currentUser, 
   onNavigateTab, 
   onNewRequest,
+  onOpenSearchPolicy,
   kpis,
+  changeRequests = [],
+  onInspectCR = null,
   pendingQueueCount = 0,
   activeTab = 'overview'
 }) {
@@ -853,9 +869,9 @@ export default function NormalUserDashboard({
       {/* SUB-VIEW 1: OVERVIEW & PERSONAL STATS */}
       {/* ========================================================================= */}
       {activeSubTab === 'overview' && (
-        <div className="space-y-6">
-          {/* Production-Grade DOA Governance & Analytics Dashboard */}
-          <div className="bg-white border border-slate-200/90 rounded-2xl shadow-2xs overflow-hidden">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* Left Column: Dashboard (Filters + 3 Vertically Stacked Donut Charts) */}
+          <div className="lg:col-span-4 bg-white border border-slate-200/90 rounded-2xl shadow-2xs overflow-hidden">
             <div className="px-4 py-2 bg-gradient-to-r from-slate-900 via-slate-800 to-indigo-950 text-white flex items-center justify-between border-b border-slate-700">
               <div className="flex items-center gap-2">
                 <div className="w-6 h-6 rounded-lg bg-teal-500/20 border border-teal-400/30 flex items-center justify-center shrink-0">
@@ -867,88 +883,176 @@ export default function NormalUserDashboard({
               </div>
             </div>
             <div className="p-2 sm:p-3 bg-slate-100/50">
-              <DoaGovernanceDashboard />
+              <DoaGovernanceDashboard layout="vertical" />
             </div>
           </div>
 
-          {/* Side-by-Side Auto-Scrolling Tables (Frequently visited + DOA amendments in the past 30 days) */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            {/* Left Card: Frequently visited */}
-            <AutoScrollingOverviewTable
-              title="Frequently visited"
-              icon={
-                <div className="w-6 h-6 rounded-lg bg-indigo-500/20 border border-indigo-400/30 flex items-center justify-center shrink-0">
-                  <Bookmark className="h-3.5 w-3.5 text-indigo-300" />
-                </div>
-              }
-              items={DEMO_FREQUENTLY_VISITED_AREAS}
-              hoverRowClass="hover:bg-indigo-50/30"
-              columns={[
-                { key: 'no', label: 'No', widthClass: 'w-[16%]', alignClass: 'text-center' },
-                { key: 'decisionArea', label: 'Decision area', widthClass: 'w-[60%]' },
-                { key: 'function', label: 'Function', widthClass: 'w-[24%]' }
-              ]}
-              renderCells={(item) => (
-                <>
-                  <td className="py-3.5 px-4 font-mono font-bold text-slate-400 text-center align-top">
-                    {item.no}
-                  </td>
-                  <td className="py-3.5 px-4 font-semibold text-slate-900 align-top">
-                    {item.decisionArea}
-                  </td>
-                  <td className="py-3.5 px-4 font-semibold text-slate-900 align-top">
-                    {item.function}
-                  </td>
-                </>
-              )}
-            />
+          {/* Right Column: All 3 Tables Vertically Aligned */}
+          <div className="lg:col-span-8 space-y-6">
+              {/* 1. DOA amendments in the last 30 days */}
+              <AutoScrollingOverviewTable
+                title="DOA amendments in the last 30 days"
+                icon={
+                  <div className="w-6 h-6 rounded-lg bg-teal-500/20 border border-teal-400/30 flex items-center justify-center shrink-0">
+                    <FileSpreadsheet className="h-3.5 w-3.5 text-teal-300" />
+                  </div>
+                }
+                items={DEMO_LATEST_AMENDMENTS}
+                hoverRowClass="hover:bg-teal-50/30"
+                onRowClick={onOpenSearchPolicy}
+                columns={[
+                  { key: 'no', label: 'No', widthClass: 'w-[12%]', alignClass: 'text-center' },
+                  { key: 'decisionArea', label: 'Decision area', widthClass: 'w-[34%]' },
+                  { key: 'updateType', label: 'Update type', widthClass: 'w-[18%]' },
+                  { key: 'function', label: 'Function', widthClass: 'w-[20%]' },
+                  { key: 'date', label: 'Date', widthClass: 'w-[16%]', alignClass: 'text-center' }
+                ]}
+                renderCells={(item) => (
+                  <>
+                    <td className="py-3.5 px-3 font-mono font-bold text-slate-400 text-center align-top">
+                      {item.id}
+                    </td>
+                    <td className="py-3.5 px-3 font-semibold text-slate-900 align-top">
+                      {item.decisionArea}
+                    </td>
+                    <td className="py-3.5 px-3 align-top">
+                      <span
+                        className={`text-[10px] font-extrabold uppercase ${
+                          item.updateType === 'New/Amended'
+                            ? 'text-emerald-700'
+                            : item.updateType === 'Modified'
+                            ? 'text-blue-700'
+                            : 'text-indigo-700'
+                        }`}
+                      >
+                        {item.updateType}
+                      </span>
+                    </td>
+                    <td className="py-3.5 px-3 font-medium text-slate-700 align-top">
+                      {item.department}
+                    </td>
+                    <td className="py-3.5 px-3 font-mono text-xs text-slate-500 text-center whitespace-nowrap align-top">
+                      {item.lastUpdateDate}
+                    </td>
+                  </>
+                )}
+              />
 
-            {/* Right Card: DOA amendments in the past 30 days */}
+              {/* 2. Frequently visited */}
+              <AutoScrollingOverviewTable
+                title="Frequently visited"
+                icon={
+                  <div className="w-6 h-6 rounded-lg bg-indigo-500/20 border border-indigo-400/30 flex items-center justify-center shrink-0">
+                    <Bookmark className="h-3.5 w-3.5 text-indigo-300" />
+                  </div>
+                }
+                items={DEMO_FREQUENTLY_VISITED_AREAS}
+                hoverRowClass="hover:bg-indigo-50/30"
+                onRowClick={onOpenSearchPolicy}
+                columns={[
+                  { key: 'no', label: 'No', widthClass: 'w-[16%]', alignClass: 'text-center' },
+                  { key: 'decisionArea', label: 'Decision area', widthClass: 'w-[60%]' },
+                  { key: 'function', label: 'Function', widthClass: 'w-[24%]' }
+                ]}
+                renderCells={(item) => (
+                  <>
+                    <td className="py-3.5 px-4 font-mono font-bold text-slate-400 text-center align-top">
+                      {item.no}
+                    </td>
+                    <td className="py-3.5 px-4 font-semibold text-slate-900 align-top">
+                      {item.decisionArea}
+                    </td>
+                    <td className="py-3.5 px-4 font-semibold text-slate-900 align-top">
+                      {item.function}
+                    </td>
+                  </>
+                )}
+              />
+
+            {/* 3. Movable Pending Actions (picked from user's Change Queue) */}
             <AutoScrollingOverviewTable
-              title="DOA amendments in the past 30 days"
+              title="Pending actions"
               icon={
-                <div className="w-6 h-6 rounded-lg bg-teal-500/20 border border-teal-400/30 flex items-center justify-center shrink-0">
-                  <FileSpreadsheet className="h-3.5 w-3.5 text-teal-300" />
+                <div className="w-6 h-6 rounded-lg bg-amber-500/20 border border-amber-400/30 flex items-center justify-center shrink-0">
+                  <Clock className="h-3.5 w-3.5 text-amber-300" />
                 </div>
               }
-              items={DEMO_LATEST_AMENDMENTS}
-              hoverRowClass="hover:bg-teal-50/30"
-              columns={[
-                { key: 'no', label: 'No', widthClass: 'w-[11%]', alignClass: 'text-center' },
-                { key: 'decisionArea', label: 'Decision area', widthClass: 'w-[33%]' },
-                { key: 'updateType', label: 'Update type', widthClass: 'w-[20%]' },
-                { key: 'function', label: 'Function', widthClass: 'w-[20%]' },
-                { key: 'date', label: 'Date', widthClass: 'w-[16%]', alignClass: 'text-center' }
-              ]}
-              renderCells={(item) => (
-                <>
-                  <td className="py-3.5 px-3 font-mono font-bold text-slate-400 text-center align-top">
-                    {item.id}
-                  </td>
-                  <td className="py-3.5 px-3 font-semibold text-slate-900 align-top">
-                    {item.decisionArea}
-                  </td>
-                  <td className="py-3.5 px-3 align-top">
-                    <span
-                      className={`text-[10px] font-extrabold uppercase ${
-                        item.updateType === 'New/Amended'
-                          ? 'text-emerald-700'
-                          : item.updateType === 'Modified'
-                          ? 'text-blue-700'
-                          : 'text-indigo-700'
-                      }`}
-                    >
-                      {item.updateType}
-                    </span>
-                  </td>
-                  <td className="py-3.5 px-3 font-medium text-slate-700 align-top">
-                    {item.department}
-                  </td>
-                  <td className="py-3.5 px-3 font-mono text-xs text-slate-500 text-center whitespace-nowrap align-top">
-                    {item.lastUpdateDate}
-                  </td>
-                </>
+              items={(changeRequests || []).filter(
+                (cr) => !['PUBLISHED', 'REJECTED'].includes(String(cr.status || '').toUpperCase())
               )}
+              hoverRowClass="hover:bg-amber-50/30"
+              emptyText="No pending actions in your Change Queue."
+              heightClass="h-[240px]"
+              onRowClick={(cr) => {
+                if (onInspectCR) {
+                  onInspectCR(cr);
+                } else if (onNavigateTab) {
+                  onNavigateTab('change-queue');
+                }
+              }}
+              columns={[
+                { key: 'no', label: 'No.', widthClass: 'w-[14%]', alignClass: 'text-center' },
+                { key: 'type', label: 'Update type', widthClass: 'w-[14%]' },
+                { key: 'target', label: 'Target DOA', widthClass: 'w-[14%]' },
+                { key: 'details', label: 'Decision area & requester', widthClass: 'w-[40%]' },
+                { key: 'status', label: 'Status', widthClass: 'w-[18%]', alignClass: 'text-center' }
+              ]}
+              renderCells={(cr) => {
+                let parsedArea = cr.decisionArea || cr.decision_area || '';
+                if (!parsedArea && cr.proposed_value) {
+                  try {
+                    const parsed = typeof cr.proposed_value === 'string' ? JSON.parse(cr.proposed_value) : cr.proposed_value;
+                    parsedArea = parsed?.decision_area || '';
+                  } catch {
+                    parsedArea = '';
+                  }
+                }
+                const titleText = parsedArea || cr.process || cr.rationale || `Change Request #${cr.id}`;
+                const reqType = String(cr.request_type || 'MODIFY').toUpperCase();
+                const statusVal = String(cr.status || 'SUBMITTED').toUpperCase();
+                return (
+                  <>
+                    <td className="py-3.5 px-3 font-mono font-bold text-slate-400 text-center align-top">
+                      #{cr.id}
+                    </td>
+                    <td className="py-3.5 px-3 align-top">
+                      <span
+                        className={`text-[10px] font-extrabold uppercase ${
+                          reqType === 'ADD'
+                            ? 'text-emerald-700'
+                            : reqType === 'DELETE' || reqType === 'RETIRE'
+                            ? 'text-rose-700'
+                            : 'text-blue-700'
+                        }`}
+                      >
+                        {reqType}
+                      </span>
+                    </td>
+                    <td className="py-3.5 px-3 font-semibold text-slate-700 align-top">
+                      {cr.doa_id ? `#${cr.doa_id}` : 'New Record'}
+                    </td>
+                    <td className="py-3.5 px-3 align-top">
+                      <div className="font-semibold text-slate-900 line-clamp-2">{titleText}</div>
+                      <div className="text-[11px] text-slate-400 mt-0.5">
+                        By {cr.requester_email || 'user@doa.local'} • Base v{cr.base_version || 1}
+                      </div>
+                    </td>
+                    <td className="py-3.5 px-3 text-center align-top">
+                      <span
+                        className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                          statusVal === 'APPROVED'
+                            ? 'bg-teal-50 text-teal-700 border border-teal-200'
+                            : statusVal === 'CLARIFICATION_REQUIRED'
+                            ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                            : 'bg-indigo-50 text-indigo-700 border border-indigo-200'
+                        }`}
+                      >
+                        {statusVal.replace(/_/g, ' ')}
+                      </span>
+                    </td>
+                  </>
+                );
+              }}
             />
           </div>
         </div>
