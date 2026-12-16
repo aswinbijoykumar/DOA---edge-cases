@@ -3182,41 +3182,24 @@ export default function App() {
               </div>
 
 
-              {/* Footer with Role-based Actions */}
+              {/* Footer (View-Only Close + Admin Delete if applicable) */}
               <div className="p-4 border-t border-slate-100 flex gap-3 bg-slate-50">
-                {canMutateRecord(selectedRecord) ? (
-                  <>
-                    <button
-                      onClick={() => {
-                        setActionMode('Modify');
-                        setSelectedModifyId(selectedRecord.id);
-                        handleModifySelect(selectedRecord.id);
-                        setActiveTab('request');
-                        setSelectedRecord(null);
-                      }}
-                      className="flex-1 py-2.5 bg-slate-800 text-white hover:bg-slate-700 text-xs font-bold rounded-lg flex items-center justify-center gap-1.5 shadow-sm transition-colors"
-                    >
-                      <Edit3 className="h-4 w-4" /> Edit Authority
-                    </button>
-                    {['ADMIN', 'DOA_ADMINISTRATOR'].includes(currentUser?.role) && (
-                      <button
-                        onClick={() => {
-                          const rec = selectedRecord;
-                          setSelectedRecord(null);
-                          setDeleteModalRecord(rec);
-                        }}
-                        className="py-2.5 px-4 bg-rose-50 border border-rose-200 text-rose-600 hover:bg-rose-100 text-xs font-bold rounded-lg flex items-center justify-center gap-1.5 transition-colors"
-                      >
-                        <Trash2 className="h-4 w-4" /> Delete Proposal
-                      </button>
-                    )}
-                  </>
-                ) : (
+                <button
+                  onClick={() => setSelectedRecord(null)}
+                  className="flex-1 py-2.5 bg-slate-800 text-white hover:bg-slate-700 text-xs font-bold rounded-lg flex items-center justify-center gap-1.5 shadow-sm transition-colors"
+                >
+                  Close
+                </button>
+                {canMutateRecord(selectedRecord) && ['ADMIN', 'DOA_ADMINISTRATOR'].includes(currentUser?.role) && (
                   <button
-                    onClick={() => setSelectedRecord(null)}
-                    className="w-full py-2.5 bg-slate-800 text-white hover:bg-slate-700 text-xs font-bold rounded-lg flex items-center justify-center gap-1.5 shadow-sm transition-colors"
+                    onClick={() => {
+                      const rec = selectedRecord;
+                      setSelectedRecord(null);
+                      setDeleteModalRecord(rec);
+                    }}
+                    className="py-2.5 px-4 bg-rose-50 border border-rose-200 text-rose-600 hover:bg-rose-100 text-xs font-bold rounded-lg flex items-center justify-center gap-1.5 transition-colors"
                   >
-                    Close
+                    <Trash2 className="h-4 w-4" /> Delete Proposal
                   </button>
                 )}
               </div>
