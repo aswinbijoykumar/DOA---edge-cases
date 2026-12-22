@@ -13,6 +13,7 @@ import DoaAdminDashboard from './components/dashboards/DoaAdminDashboard';
 import SystemAdminDashboard from './components/dashboards/SystemAdminDashboard';
 import ChatbotWidget from './components/ChatbotWidget';
 import ExceptionWorkflowInbox from './components/supplementary/ExceptionWorkflowInbox';
+import SysAdminPlatformWorkbench from './components/exceptions/SysAdminPlatformWorkbench';
 import AuthorityChainBuilder from './components/AuthorityChainBuilder';
 import UserProfilePill from './components/common/UserProfilePill';
 import OrgChartModal from './components/common/OrgChartModal';
@@ -213,8 +214,11 @@ export default function App() {
     // Fallback role keys
     NORMAL_USER: '/login/requestor',
     GOVERNANCE_TEAM: '/login/governance',
+    GOVERNANCE_ADMIN: '/login/governance',
     DOA_ADMINISTRATOR: '/login/doa-admin',
+    DOA_ADMIN: '/login/doa-admin',
     SYSTEM_ADMINISTRATOR: '/login/system-admin',
+    SYS_ADMIN: '/login/system-admin',
     ADMIN: '/login/system-admin'
   };
 
@@ -437,7 +441,10 @@ export default function App() {
     keyNonKey: 'Key',
     regulatory: 'N',
     authority: '',
-    rationale: ''
+    rationale: '',
+    attachPolicyDoc: '',
+    attachedFile: null,
+    noAttachmentReason: ''
   });
 
   // Proposed Authority Interactive Builder State
@@ -724,13 +731,13 @@ export default function App() {
       if (currentUser.role === 'NORMAL_USER') {
         const stats = await api.getUserDashboard();
         setUserDashboardStats(stats);
-      } else if (currentUser.role === 'GOVERNANCE_TEAM') {
+      } else if (['GOVERNANCE_TEAM', 'GOVERNANCE_ADMIN'].includes(currentUser.role)) {
         const stats = await api.getGovernanceDashboard();
         setGovDashboardStats(stats);
-      } else if (currentUser.role === 'DOA_ADMINISTRATOR') {
+      } else if (['DOA_ADMINISTRATOR', 'DOA_ADMIN'].includes(currentUser.role)) {
         const stats = await api.getDoaAdminDashboard();
         setDoaAdminStats(stats);
-      } else if (currentUser.role === 'SYSTEM_ADMINISTRATOR' || currentUser.role === 'ADMIN') {
+      } else if (['SYSTEM_ADMINISTRATOR', 'SYS_ADMIN', 'ADMIN'].includes(currentUser.role)) {
         const stats = await api.getSystemAdminDashboard();
         setSysAdminStats(stats);
       }
@@ -755,7 +762,7 @@ export default function App() {
       loadRoleDashboardData();
       loadChangeRequests();
       if (
-        ['ADMIN', 'SYSTEM_ADMINISTRATOR', 'DOA_ADMINISTRATOR', 'GOVERNANCE_TEAM'].includes(currentUser.role) ||
+        ['ADMIN', 'SYSTEM_ADMINISTRATOR', 'SYS_ADMIN', 'DOA_ADMINISTRATOR', 'DOA_ADMIN', 'GOVERNANCE_TEAM', 'GOVERNANCE_ADMIN'].includes(currentUser.role) ||
         ['AUDIT_READONLY', 'REVIEWER'].includes(currentUser.persona_type)
       ) {
         loadAuditLogs();
@@ -1110,12 +1117,27 @@ export default function App() {
   const handleFormSubmit = async (e) => {
     e.preventDefault();
     
+    if (actionMode === 'Add' || actionMode === 'Modify') {
+      if (!formData.attachPolicyDoc) {
+        addToast('Please select Yes or No under Attach Policy Document, then attach a policy or state the reason.', 'error');
+        return;
+      }
+      if (formData.attachPolicyDoc === 'yes' && !formData.attachedFile) {
+        addToast('Please attach a policy document before submitting.', 'error');
+        return;
+      }
+      if (formData.attachPolicyDoc === 'no' && !formData.noAttachmentReason?.trim()) {
+        addToast('Please enter the reason why policy is not attached.', 'error');
+        return;
+      }
+    }
+
     if (actionMode === 'Add') {
       if (!formData.decisionArea.trim()) {
         addToast('Please enter the Decision Area description', 'error');
         return;
       }
-      
+
       const proposedPayload = {
         parent_function: formData.parentFunction,
         function: formData.parentFunction,
@@ -1134,16 +1156,20 @@ export default function App() {
       };
 
       try {
-        const attachmentsList = formData.attachedFile 
+        const attachmentsList = formData.attachPolicyDoc === 'yes' && formData.attachedFile
           ? [{ filename: formData.attachedFile.name, size: formData.attachedFile.size, uri: `file://${formData.attachedFile.name}` }]
-          : [{ filename: "Board_Approved_Governance_Charter.pdf", uri: "doc://governance/charter.pdf", type: "pdf" }];
+          : [{ filename: "No_Policy_Document_Attached_Reason.txt", reason: formData.noAttachmentReason.trim(), type: "no-attachment-justification" }];
+
+        const combinedRationale = formData.attachPolicyDoc === 'no'
+          ? `${formData.rationale || 'New governance rule proposal'} | [No Policy Doc Reason]: ${formData.noAttachmentReason.trim()}`
+          : (formData.rationale || 'New governance rule proposal');
 
         const res = await api.createChangeRequest({
           request_type: 'ADD',
           department: formData.parentFunction,
           process: formData.businessLine,
           entity_id: userEntityId === 'ALL' ? 'ENT-BH-01' : userEntityId,
-          rationale: formData.rationale || 'New governance rule proposal',
+          rationale: combinedRationale,
           base_version: 1,
           operational_impact: formData.operationalImpact || 'Operational impact verified against departmental framework.',
           attachments: attachmentsList,
@@ -1165,7 +1191,10 @@ export default function App() {
         ...prev,
         decisionArea: '',
         authority: '',
-        rationale: ''
+        rationale: '',
+        attachPolicyDoc: '',
+        attachedFile: null,
+        noAttachmentReason: ''
       }));
       
     } else if (actionMode === 'Modify') {
@@ -1189,9 +1218,13 @@ export default function App() {
       };
 
       try {
-        const attachmentsList = formData.attachedFile 
+        const attachmentsList = formData.attachPolicyDoc === 'yes' && formData.attachedFile
           ? [{ filename: formData.attachedFile.name, size: formData.attachedFile.size, uri: `file://${formData.attachedFile.name}` }]
-          : [{ filename: "Board_Approved_Governance_Charter.pdf", uri: "doc://governance/charter.pdf", type: "pdf" }];
+          : [{ filename: "No_Policy_Document_Attached_Reason.txt", reason: formData.noAttachmentReason.trim(), type: "no-attachment-justification" }];
+
+        const combinedRationale = formData.attachPolicyDoc === 'no'
+          ? `${formData.rationale || 'Policy revision request'} | [No Policy Doc Reason]: ${formData.noAttachmentReason.trim()}`
+          : (formData.rationale || 'Policy revision request');
 
         const res = await api.createChangeRequest({
           request_type: 'MODIFY',
@@ -1199,7 +1232,7 @@ export default function App() {
           department: formData.parentFunction,
           process: formData.businessLine,
           entity_id: targetRec?.entity_id || (userEntityId === 'ALL' ? 'ENT-BH-01' : userEntityId),
-          rationale: formData.rationale || 'Policy revision request',
+          rationale: combinedRationale,
           base_version: targetRec?.currentVersion || 1,
           attachments: attachmentsList,
           authoritative_source_ids: ['SRC-CBB-01'],
@@ -1360,7 +1393,7 @@ export default function App() {
     );
   }
 
-  if (currentUser.role === 'DOA_ADMINISTRATOR') {
+  if (['DOA_ADMINISTRATOR', 'DOA_ADMIN'].includes(currentUser.role)) {
     return (
       <>
         {/* Toast Notification Container */}
@@ -1576,7 +1609,7 @@ export default function App() {
     );
   }
 
-  if (currentUser.role === 'GOVERNANCE_TEAM') {
+  if (['GOVERNANCE_TEAM', 'GOVERNANCE_ADMIN'].includes(currentUser.role)) {
     return (
       <>
         {/* Toast Notification Container */}
@@ -1696,7 +1729,7 @@ export default function App() {
       {/* Main Content Area */}
       <main className="flex-1 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 w-full">
         {/* Navigation Breadcrumb / Return to Overview for Personas using KPI Hero Card Navigation */}
-        {(currentUser?.role === 'NORMAL_USER' || currentUser?.role === 'SYSTEM_ADMINISTRATOR' || currentUser?.role === 'ADMIN') && activeTab !== 'overview' && (
+        {(currentUser?.role === 'NORMAL_USER' || ['SYSTEM_ADMINISTRATOR', 'SYS_ADMIN', 'ADMIN'].includes(currentUser?.role)) && activeTab !== 'overview' && (
           <div className="mb-4 inline-flex items-center bg-slate-900/90 backdrop-blur-md text-white px-3 py-1.5 rounded-xl border border-slate-800 shadow-md">
             <button
               onClick={() => {
@@ -1720,6 +1753,7 @@ export default function App() {
                 kpis={kpis}
                 activeTab={activeTab}
                 changeRequests={changeRequests}
+                doaRecords={doaRecords}
                 onInspectCR={(cr) => handleInspectDiff(cr)}
                 pendingQueueCount={changeRequests.filter(c => c.status === 'SUBMITTED').length}
                 onNavigateTab={(tabId) => {
@@ -1780,7 +1814,7 @@ export default function App() {
               />
             )}
 
-            {currentUser.role === 'DOA_ADMINISTRATOR' && (
+            {(['DOA_ADMINISTRATOR', 'DOA_ADMIN'].includes(currentUser.role)) && (
               <DoaAdminDashboard
                 adminStats={doaAdminStats}
                 currentUser={currentUser}
@@ -1844,7 +1878,7 @@ export default function App() {
               />
             )}
 
-            {(currentUser.role === 'SYSTEM_ADMINISTRATOR' || currentUser.role === 'ADMIN') && (
+            {(['SYSTEM_ADMINISTRATOR', 'SYS_ADMIN', 'ADMIN'].includes(currentUser.role)) && (
               <SystemAdminDashboard
                 sysStats={sysAdminStats}
                 currentUser={currentUser}
@@ -2529,49 +2563,86 @@ export default function App() {
                   ></textarea>
                 </div>
 
-                {/* Document Upload Feature (Functionality 3) */}
-                <div className="space-y-1.5 p-4 bg-slate-50 border border-slate-200 rounded-2xl">
-                  <label className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center justify-between">
-                    <span className="flex items-center gap-1.5">
-                      <Paperclip className="h-3.5 w-3.5 text-teal-600" />
-                      Attach Governance Evidence / Policy Document
-                    </span>
-                    <span className="text-[10px] text-slate-400 font-normal">PDF / Board Resolution / Charter Excerpt</span>
-                  </label>
-
-                  <div className="flex items-center gap-3 mt-2">
-                    <input
-                      type="file"
-                      id="doa-file-upload"
-                      className="hidden"
-                      onChange={(e) => {
-                        if (e.target.files && e.target.files[0]) {
-                          const f = e.target.files[0];
+                {/* Attach Policy Document Dropdown + Conditional Section */}
+                {actionMode !== 'Delete' && (
+                  <div className="space-y-3">
+                    <div className="space-y-1.5">
+                      <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider">
+                        Attach Policy Document
+                      </label>
+                      <select
+                        required
+                        value={formData.attachPolicyDoc}
+                        onChange={(e) => {
+                          const val = e.target.value;
                           setFormData(prev => ({
                             ...prev,
-                            attachedFile: { name: f.name, size: `${Math.round(f.size / 1024)} KB` }
+                            attachPolicyDoc: val,
+                            attachedFile: val === 'yes' ? prev.attachedFile : null,
+                            noAttachmentReason: val === 'no' ? prev.noAttachmentReason : ''
                           }));
-                          addToast(`Attached document: ${f.name}`, 'info');
-                        }
-                      }}
-                    />
-                    <label
-                      htmlFor="doa-file-upload"
-                      className="px-4 py-2 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 shadow-2xs"
-                    >
-                      <Plus className="h-3.5 w-3.5 text-teal-600" /> Choose Document
-                    </label>
+                        }}
+                        className="w-full sm:w-64 text-sm border border-slate-200 rounded-lg p-2.5 bg-white focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500 transition-all font-medium text-slate-800"
+                      >
+                        <option value="">Select below</option>
+                        <option value="yes">Yes</option>
+                        <option value="no">No</option>
+                      </select>
+                    </div>
 
-                    {formData.attachedFile ? (
-                      <span className="text-xs font-bold text-emerald-700 bg-emerald-50 px-3 py-1 rounded-xl border border-emerald-200 flex items-center gap-1.5">
-                        <CheckCircle className="h-3.5 w-3.5" />
-                        {formData.attachedFile.name} ({formData.attachedFile.size})
-                      </span>
-                    ) : (
-                      <span className="text-xs text-slate-400 italic">No document attached yet</span>
+                    {formData.attachPolicyDoc === 'yes' && (
+                      <div className="space-y-1.5 p-4 bg-slate-50 border border-slate-200 rounded-2xl min-h-[104px] flex flex-col justify-center">
+                        <label className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
+                          <Paperclip className="h-3.5 w-3.5 text-teal-600" />
+                          Attach Governance Evidence / Policy Document
+                        </label>
+
+                        <div className="flex items-center gap-3 mt-2">
+                          <input
+                            type="file"
+                            id="doa-file-upload"
+                            className="hidden"
+                            onChange={(e) => {
+                              if (e.target.files && e.target.files[0]) {
+                                const f = e.target.files[0];
+                                setFormData(prev => ({
+                                  ...prev,
+                                  attachedFile: { name: f.name, size: `${Math.round(f.size / 1024)} KB` }
+                                }));
+                                addToast(`Attached document: ${f.name}`, 'info');
+                              }
+                            }}
+                          />
+                          <label
+                            htmlFor="doa-file-upload"
+                            className="px-4 py-2 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 shadow-2xs"
+                          >
+                            <Plus className="h-3.5 w-3.5 text-teal-600" /> Choose Document
+                          </label>
+
+                          {formData.attachedFile ? (
+                            <span className="text-xs font-bold text-emerald-700 bg-emerald-50 px-3 py-1 rounded-xl border border-emerald-200 flex items-center gap-1.5">
+                              <CheckCircle className="h-3.5 w-3.5" />
+                              {formData.attachedFile.name} ({formData.attachedFile.size})
+                            </span>
+                          ) : (
+                            <span className="text-xs text-slate-400 italic">No document attached yet</span>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {formData.attachPolicyDoc === 'no' && (
+                      <textarea
+                        required
+                        value={formData.noAttachmentReason}
+                        onChange={(e) => setFormData(prev => ({ ...prev, noAttachmentReason: e.target.value }))}
+                        placeholder="Reason why policy is not attached"
+                        className="w-full min-h-[104px] text-xs font-semibold border border-slate-200 bg-slate-50 rounded-2xl p-4 text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500 focus:bg-white transition-all shadow-2xs resize-none"
+                      />
                     )}
                   </div>
-                </div>
+                )}
 
                 {/* Submit Action Buttons - Dynamic based on Mode */}
                 <div>
@@ -2888,10 +2959,19 @@ export default function App() {
 
         {/* TAB 4.5: EXCEPTIONAL WORKFLOW COCKPIT (BRD Section 4.3 & 4.5) */}
         {activeTab === 'exceptions' && (
-          <ExceptionWorkflowInbox
-            currentUser={currentUser}
-            onRefreshStats={loadDashboardSummary}
-          />
+          <div className="space-y-6 animate-fade-in">
+            {['SYSTEM_ADMINISTRATOR', 'SYS_ADMIN', 'ADMIN'].includes(currentUser?.role) && (
+              <SysAdminPlatformWorkbench
+                currentUser={currentUser}
+                viewMode="exceptions"
+                onRefresh={loadRoleDashboardData}
+              />
+            )}
+            <ExceptionWorkflowInbox
+              currentUser={currentUser}
+              onRefreshStats={loadDashboardSummary}
+            />
+          </div>
         )}
 
         {/* TAB 5: AUDIT TRAIL (Governance, DOA Admin, System Admin, Audit Read-Only) */}
@@ -3179,29 +3259,6 @@ export default function App() {
                   </div>
                 )}
 
-              </div>
-
-
-              {/* Footer (View-Only Close + Admin Delete if applicable) */}
-              <div className="p-4 border-t border-slate-100 flex gap-3 bg-slate-50">
-                <button
-                  onClick={() => setSelectedRecord(null)}
-                  className="flex-1 py-2.5 bg-slate-800 text-white hover:bg-slate-700 text-xs font-bold rounded-lg flex items-center justify-center gap-1.5 shadow-sm transition-colors"
-                >
-                  Close
-                </button>
-                {canMutateRecord(selectedRecord) && ['ADMIN', 'DOA_ADMINISTRATOR'].includes(currentUser?.role) && (
-                  <button
-                    onClick={() => {
-                      const rec = selectedRecord;
-                      setSelectedRecord(null);
-                      setDeleteModalRecord(rec);
-                    }}
-                    className="py-2.5 px-4 bg-rose-50 border border-rose-200 text-rose-600 hover:bg-rose-100 text-xs font-bold rounded-lg flex items-center justify-center gap-1.5 transition-colors"
-                  >
-                    <Trash2 className="h-4 w-4" /> Delete Proposal
-                  </button>
-                )}
               </div>
 
             </div>

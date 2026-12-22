@@ -14,10 +14,18 @@ from app.database.supplementary_models import ExceptionRequest
 
 ALL_DOMAINS = ["Finance", "Risk"]
 
+DOA_ADMIN_ROLES = {"DOA_ADMIN", "DOA_ADMINISTRATOR"}
+GOVERNANCE_ADMIN_ROLES = {"GOVERNANCE_ADMIN", "GOVERNANCE_TEAM"}
+SYS_ADMIN_ROLES = {"SYS_ADMIN", "SYSTEM_ADMINISTRATOR"}
+ALL_ADMIN_ROLES = DOA_ADMIN_ROLES | GOVERNANCE_ADMIN_ROLES | SYS_ADMIN_ROLES | {"ADMIN"}
+
 ENTERPRISE_OVERSIGHT_ROLES = [
     "ADMIN",
+    "DOA_ADMIN",
     "DOA_ADMINISTRATOR",
+    "GOVERNANCE_ADMIN",
     "GOVERNANCE_TEAM",
+    "SYS_ADMIN",
     "SYSTEM_ADMINISTRATOR",
 ]
 
@@ -27,6 +35,23 @@ CROSS_DOMAIN_PERSONAS = [
     "APPROVER",
     "REVIEWER",
 ]
+
+
+def normalize_admin_role(role: Optional[str]) -> str:
+    """Map legacy and canonical administrative role names into strict three-way personas."""
+    r = (role or "NORMAL_USER").strip().upper()
+    if r in DOA_ADMIN_ROLES:
+        return "DOA_ADMIN"
+    if r in GOVERNANCE_ADMIN_ROLES:
+        return "GOVERNANCE_ADMIN"
+    if r in SYS_ADMIN_ROLES:
+        return "SYS_ADMIN"
+    return r
+
+
+def is_admin_role(role: Optional[str]) -> bool:
+    """Return True if role belongs to any administrative persona (strictly excluded from approval chains)."""
+    return (role or "").strip().upper() in ALL_ADMIN_ROLES
 
 
 def get_allowed_domains(user: User) -> List[str]:
@@ -88,7 +113,7 @@ def get_user_entity_id(user: User) -> str:
     if explicit_entity and str(explicit_entity).strip():
         return str(explicit_entity).strip()
 
-    if user.role in ["ADMIN", "DOA_ADMINISTRATOR", "GOVERNANCE_TEAM", "SYSTEM_ADMINISTRATOR"]:
+    if user.role in ["ADMIN", "DOA_ADMIN", "DOA_ADMINISTRATOR", "GOVERNANCE_ADMIN", "GOVERNANCE_TEAM", "SYS_ADMIN", "SYSTEM_ADMINISTRATOR"]:
         return "ALL"
 
     persona = getattr(user, "persona_type", None) or "FRONTEND_USER"
@@ -129,13 +154,14 @@ def get_user_permissions(user: User) -> Dict[str, Any]:
     for any authenticated user according to the BRD & RBAC rules.
     """
     role = user.role or "NORMAL_USER"
+    canon_role = normalize_admin_role(role)
     persona = getattr(user, "persona_type", None) or "FRONTEND_USER"
     allowed_domains = get_allowed_domains(user)
     home_entity = get_user_entity_id(user)
 
-    is_super_doa_admin = role in ["ADMIN", "DOA_ADMINISTRATOR"]
-    is_gov_team = role == "GOVERNANCE_TEAM"
-    is_sys_admin = role == "SYSTEM_ADMINISTRATOR"
+    is_super_doa_admin = role in ["ADMIN", "DOA_ADMIN", "DOA_ADMINISTRATOR"]
+    is_gov_team = role in ["GOVERNANCE_ADMIN", "GOVERNANCE_TEAM"]
+    is_sys_admin = role in ["SYS_ADMIN", "SYSTEM_ADMINISTRATOR"]
     is_normal = role == "NORMAL_USER"
 
     # Read-only business access check (Internal Audit & IT SysAdmin cannot mutate DOA content)
@@ -161,7 +187,7 @@ def get_user_permissions(user: User) -> Dict[str, Any]:
 
     # Audit & Assurance visibility
     can_view_audit_logs = (
-        role in ["ADMIN", "DOA_ADMINISTRATOR", "SYSTEM_ADMINISTRATOR", "GOVERNANCE_TEAM"]
+        role in ["ADMIN", "DOA_ADMIN", "DOA_ADMINISTRATOR", "SYS_ADMIN", "SYSTEM_ADMINISTRATOR", "GOVERNANCE_ADMIN", "GOVERNANCE_TEAM"]
         or persona in ["AUDIT_READONLY", "REVIEWER"]
     )
 
@@ -189,16 +215,22 @@ def get_user_permissions(user: User) -> Dict[str, Any]:
     )
     can_manage_findings = is_super_doa_admin or is_gov_team
     can_view_findings = can_manage_findings or (is_normal and persona in ["AUDIT_READONLY", "REVIEWER"])
-    can_manage_system = role in ["ADMIN", "SYSTEM_ADMINISTRATOR"]
+    can_manage_system = role in ["ADMIN", "SYS_ADMIN", "SYSTEM_ADMINISTRATOR"]
+    can_draft_case_exception = canon_role == "DOA_ADMIN"
+    can_approve_case_exception = canon_role == "GOVERNANCE_ADMIN"
+    can_verify_audit_ledger = canon_role in ["GOVERNANCE_ADMIN", "SYS_ADMIN"] or persona == "AUDIT_READONLY"
+    can_manage_iam_and_ooo = canon_role == "SYS_ADMIN"
 
     return {
         "role": role,
+        "canonical_role": canon_role,
         "persona_type": persona,
         "allowed_domains": allowed_domains,
         "is_all_domains": len(allowed_domains) >= len(ALL_DOMAINS),
         "entity_id": home_entity,
         "can_write_all_entities": can_write_all_entities,
         "is_read_only": is_read_only,
+        "is_admin_persona": is_admin_role(role),
         "can_propose": can_propose,
         "can_withdraw": can_propose,
         "can_endorse_process": can_endorse_process,
@@ -219,6 +251,10 @@ def get_user_permissions(user: User) -> Dict[str, Any]:
         "can_manage_findings": can_manage_findings,
         "can_view_findings": can_view_findings,
         "can_manage_system": can_manage_system,
+        "can_draft_case_exception": can_draft_case_exception,
+        "can_approve_case_exception": can_approve_case_exception,
+        "can_verify_audit_ledger": can_verify_audit_ledger,
+        "can_manage_iam_and_ooo": can_manage_iam_and_ooo,
     }
 
 
@@ -350,7 +386,7 @@ def can_user_view_change_request(db: Session, cr: ChangeRequest, user: User) -> 
     role = user.role or "NORMAL_USER"
     persona = getattr(user, "persona_type", None) or "FRONTEND_USER"
 
-    if role in ["ADMIN", "DOA_ADMINISTRATOR", "GOVERNANCE_TEAM", "SYSTEM_ADMINISTRATOR"]:
+    if role in ["ADMIN", "DOA_ADMIN", "DOA_ADMINISTRATOR", "GOVERNANCE_ADMIN", "GOVERNANCE_TEAM", "SYS_ADMIN", "SYSTEM_ADMINISTRATOR"]:
         return True
 
     if persona in ["AUDIT_READONLY", "APPROVER", "REVIEWER", "AUTHORITY_OWNER"]:

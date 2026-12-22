@@ -44,6 +44,7 @@ import {
 } from 'lucide-react';
 import { api } from '../../services/api';
 import ExceptionWorkflowInbox from '../supplementary/ExceptionWorkflowInbox';
+import DoaAdminExceptionWorkbench from '../exceptions/DoaAdminExceptionWorkbench';
 import BahrainKsaAlignmentReportView from '../supplementary/BahrainKsaAlignmentReportView';
 import PointInTimeReconstructionView from '../supplementary/PointInTimeReconstructionView';
 import doaHeroBg from '../../assets/doa-hero-harbour.svg';
@@ -1847,8 +1848,11 @@ export default function DoaAdminDashboard({
           {/* SUPPLEMENTARY BRD PANEL 1: EXCEPTIONS WORKFLOW COCKPIT                   */}
           {/* ========================================================================= */}
           {activeNav === 'exceptions' && (
-            <div className="animate-fade-in">
-              <ExceptionWorkflowInbox currentUser={currentUser} onRefreshStats={onRefreshData} />
+            <div className="animate-fade-in space-y-6">
+              <DoaAdminExceptionWorkbench currentUser={currentUser} onRefreshStats={onRefreshData} />
+              <div className="pt-4 border-t border-slate-200">
+                <ExceptionWorkflowInbox currentUser={currentUser} onRefreshStats={onRefreshData} />
+              </div>
             </div>
           )}
 

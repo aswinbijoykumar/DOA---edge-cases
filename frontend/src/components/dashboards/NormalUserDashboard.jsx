@@ -42,6 +42,7 @@ import { exportReportToExcel, exportReportToPdf } from '../../utils/reportExport
 
 import ExceptionRequestModal from '../supplementary/ExceptionRequestModal';
 import ExceptionWorkflowInbox from '../supplementary/ExceptionWorkflowInbox';
+import CaseExecutionWorkspace from '../exceptions/CaseExecutionWorkspace';
 import GovernanceKpiCardsView from './GovernanceKpiCardsView';
 import DoaGovernanceDashboard from '../analytics/DoaGovernanceDashboard';
 import doaHeroBg from '../../assets/doa-hero-harbour.svg';
@@ -304,6 +305,7 @@ export default function NormalUserDashboard({
   onOpenSearchPolicy,
   kpis,
   changeRequests = [],
+  doaRecords = [],
   onInspectCR = null,
   pendingQueueCount = 0,
   activeTab = 'overview'
@@ -1428,14 +1430,15 @@ export default function NormalUserDashboard({
       )}
 
       {/* ========================================================================= */}
-      {/* SUB-VIEW 5: EXCEPTIONS WORKFLOW INBOX (SECTION 4.3) */}
+      {/* SUB-VIEW 5: EXCEPTIONS WORKFLOW INBOX & CASE EXECUTION (SECTION 4.3) */}
       {/* ========================================================================= */}
       {activeSubTab === 'exceptions' && (
-        <div className="animate-fade-in space-y-4">
+        <div className="animate-fade-in space-y-6">
+          <CaseExecutionWorkspace currentUser={currentUser} doaRecords={doaRecords} />
           <div className="flex items-center justify-between bg-white p-4 rounded-2xl border border-slate-200">
             <div>
-              <h3 className="font-bold text-slate-800 text-sm">Submit New Exception Request</h3>
-              <p className="text-xs text-slate-500">Need to propose a decision area that deviates from standard DOA rules?</p>
+              <h3 className="font-bold text-slate-800 text-sm">Submit New Section 4.3 Rule Exception</h3>
+              <p className="text-xs text-slate-500">Need to propose a master DOA rule change deviating from standard validation?</p>
             </div>
             <button
               onClick={() => setShowExceptionModal(true)}

@@ -39,6 +39,7 @@ import { api } from '../../services/api';
 import { exportReportToPdf } from '../../utils/reportExport';
 
 import ExceptionWorkflowInbox from '../supplementary/ExceptionWorkflowInbox';
+import GovernanceCheckerWorkbench from '../exceptions/GovernanceCheckerWorkbench';
 import BahrainKsaAlignmentReportView from '../supplementary/BahrainKsaAlignmentReportView';
 import PointInTimeReconstructionView from '../supplementary/PointInTimeReconstructionView';
 import doaHeroBg from '../../assets/doa-hero-harbour.svg';
@@ -355,7 +356,7 @@ export default function GovernanceTeamDashboard({
             </div>
             <nav className="mt-2 space-y-1">
               {[
-                { id: 'exceptions', label: 'Exceptions (Sec 4.3)', icon: AlertTriangle, badge: 'New' },
+                { id: 'exceptions', label: 'Exception Workflow', icon: AlertTriangle, badge: 'Checker' },
                 { id: 'bahrain_ksa', label: 'Bahrain–KSA Parity', icon: Scale, badge: null },
                 { id: 'point_in_time', label: 'Point-in-Time Audit', icon: History, badge: null },
                 { id: 'impact', label: 'Impact', icon: ShieldAlert, badge: kpis.highCriticalImpact || null },
@@ -472,6 +473,20 @@ export default function GovernanceTeamDashboard({
                 >
                   <FileSpreadsheet className="h-4 w-4 text-emerald-300 shrink-0" />
                   <span className="truncate">Published DOA</span>
+                </button>
+
+                {/* 4. Exception Workflow (Checker Workbench) */}
+                <button
+                  type="button"
+                  onClick={() => setActiveNav('exceptions')}
+                  className={`h-10 w-full px-2.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 border shadow-sm cursor-pointer ${
+                    activeNav === 'exceptions'
+                      ? 'bg-amber-600 text-white border-amber-400 shadow-amber-600/30 ring-2 ring-amber-400/30 font-black'
+                      : 'bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border-amber-400/30'
+                  }`}
+                >
+                  <AlertCircle className="h-4 w-4 text-amber-300 shrink-0" />
+                  <span className="truncate">Exception Workflow</span>
                 </button>
               </div>
             </div>
@@ -1126,8 +1141,11 @@ export default function GovernanceTeamDashboard({
           {/* SUPPLEMENTARY BRD PANEL 1: EXCEPTIONS WORKFLOW INBOX                      */}
           {/* ========================================================================= */}
           {activeNav === 'exceptions' && (
-            <div className="animate-fade-in">
-              <ExceptionWorkflowInbox currentUser={currentUser} onRefreshStats={onRefreshData} />
+            <div className="animate-fade-in space-y-6">
+              <GovernanceCheckerWorkbench currentUser={currentUser} onRefreshStats={onRefreshData} />
+              <div className="pt-4 border-t border-slate-200">
+                <ExceptionWorkflowInbox currentUser={currentUser} onRefreshStats={onRefreshData} />
+              </div>
             </div>
           )}
 

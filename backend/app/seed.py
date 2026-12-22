@@ -602,6 +602,7 @@ def seed_database():
                     setattr(existing_cr, k, v)
         db.commit()
         print(f"[+] Successfully seeded {len(seed_crs)} realistic enterprise Change Requests ({cr_count} new).")
+        seed_exception_engine_samples(db)
 
     except Exception as e:
         db.rollback()
@@ -609,6 +610,217 @@ def seed_database():
         raise e
     finally:
         db.close()
+
+
+def seed_exception_engine_samples(db: Session):
+    """Idempotently seed sample CaseException records & HR OOO state for the Exception Workbench."""
+    from datetime import datetime, timedelta, timezone
+    import hashlib
+    from app.database.exception_engine_models import CaseException
+    from app.database.models import HREmployee
+    from app.services.audit_service import log_audit
+    from app.services.exception_guardrails import parse_doa_baseline_chain
+
+    if db.query(CaseException).count() > 0:
+        return
+
+    req_user = db.query(User).filter(User.email == "user@doa.local").first()
+    dept_user = db.query(User).filter(User.email == "dept.owner@doa.local").first()
+    proc_user = db.query(User).filter(User.email == "process.owner@doa.local").first()
+    rev_user = db.query(User).filter(User.email == "reviewer@doa.local").first()
+    app_user = db.query(User).filter(User.email == "approver@doa.local").first()
+    doa_admin = db.query(User).filter(User.email == "doaadmin@doa.local").first()
+    gov_admin = db.query(User).filter(User.email == "governance@doa.local").first()
+
+    if not all([req_user, dept_user, rev_user, app_user, doa_admin, gov_admin]):
+        return
+
+    # Find a non-regulatory and a regulatory DOA record
+    doa_non_reg = db.query(DOARecord).filter(DOARecord.regulatory == "N").first()
+    doa_reg = db.query(DOARecord).filter(DOARecord.regulatory == "Y").first() or doa_non_reg
+    if not doa_non_reg:
+        return
+
+    now = datetime.now(timezone.utc)
+    base_non_reg = parse_doa_baseline_chain(doa_non_reg, db)
+    base_reg = parse_doa_baseline_chain(doa_reg, db)
+
+    ev_hash_1 = hashlib.sha256(b"Board-Emergency-Credit-Waiver-Memo-2026.pdf").hexdigest()
+    ev_hash_2 = hashlib.sha256(b"Treasury-Capex-Threshold-Extension-Supporting-Pack.pdf").hexdigest()
+
+    # 1. Ticket in ADMIN_TRIAGE (awaiting DOA Admin Maker route configuration)
+    exc1 = CaseException(
+        id="CE-0001",
+        case_id="CASE-2026-101",
+        decision_area_id=doa_non_reg.id,
+        requester_id=req_user.id,
+        requester_email=req_user.email,
+        breach_reason="THRESHOLD_EXCEEDED",
+        breach_details=json.dumps({"requested_amount": 850000, "currency": "USD", "baseline_limit": 500000}),
+        requested_amount=850000.0,
+        currency="USD",
+        sla_priority="CRITICAL",
+        sla_due_at=now + timedelta(hours=4),
+        regulatory_mandated=doa_non_reg.regulatory or "N",
+        baseline_chain=json.dumps(base_non_reg["steps"]),
+        override_chain=json.dumps([]),
+        justification="Urgent Q4 core infrastructure settlement exceeding standard single-transaction cap by USD 350k.",
+        evidence_filename="Q4_Settlement_Urgent_Brief.pdf",
+        evidence_sha256=ev_hash_2,
+        ttl_hours=48,
+        status="ADMIN_TRIAGE",
+        created_at=now - timedelta(minutes=30),
+        updated_at=now - timedelta(minutes=30),
+    )
+
+    # 2. Ticket in PENDING_CHECKER (drafted by DOA Admin Maker, awaiting Governance Admin Checker)
+    override_2 = [
+        {
+            "step": 1,
+            "code": "P",
+            "user_id": proc_user.id if proc_user else req_user.id,
+            "user_email": proc_user.email if proc_user else req_user.email,
+            "user_name": proc_user.full_name if proc_user else req_user.full_name,
+            "body": "Finance / P2P Lead",
+            "tier_code": "PROPOSER_STAFF",
+            "tier_name": "Operational Staff / Proposer",
+            "tier_rank": 10,
+            "is_board_or_committee": False,
+            "completed": False,
+            "completed_at": None,
+        },
+        {
+            "step": 2,
+            "code": "R",
+            "user_id": rev_user.id,
+            "user_email": rev_user.email,
+            "user_name": rev_user.full_name,
+            "body": "2LoD Risk Reviewer",
+            "tier_code": "C_LEVEL",
+            "tier_name": "C-Level Management",
+            "tier_rank": 20,
+            "is_board_or_committee": False,
+            "completed": False,
+            "completed_at": None,
+        },
+        {
+            "step": 3,
+            "code": "E",
+            "user_id": dept_user.id,
+            "user_email": dept_user.email,
+            "user_name": dept_user.full_name,
+            "body": "Executive Committee (ExCom)",
+            "tier_code": "EXCOM",
+            "tier_name": "Executive Committee (ExCom)",
+            "tier_rank": 60,
+            "is_board_or_committee": True,
+            "completed": False,
+            "completed_at": None,
+        },
+        {
+            "step": 4,
+            "code": "A",
+            "user_id": app_user.id,
+            "user_email": app_user.email,
+            "user_name": app_user.full_name,
+            "body": "Board of Directors",
+            "tier_code": "BOD",
+            "tier_name": "Board of Directors (BoD)",
+            "tier_rank": 90,
+            "is_board_or_committee": True,
+            "completed": False,
+            "completed_at": None,
+        },
+    ]
+    exc2 = CaseException(
+        id="CE-0002",
+        case_id="CASE-2026-102",
+        decision_area_id=doa_reg.id,
+        requester_id=req_user.id,
+        requester_email=req_user.email,
+        breach_reason="APPROVER_UNAVAILABLE",
+        breach_details=json.dumps({"unavailable_approver": "CEO Out of Office — escalated to BoD"}),
+        requested_amount=250000.0,
+        currency="USD",
+        sla_priority="HIGH",
+        sla_due_at=now + timedelta(hours=10),
+        regulatory_mandated=doa_reg.regulatory or "N",
+        baseline_chain=json.dumps(base_reg["steps"]),
+        override_chain=json.dumps(override_2),
+        justification="Primary committee approver on statutory leave; upward escalation preserves regulatory mandate.",
+        evidence_filename="Board-Emergency-Credit-Waiver-Memo-2026.pdf",
+        evidence_sha256=ev_hash_1,
+        ttl_hours=48,
+        ttl_expires_at=now + timedelta(hours=48),
+        maker_id=doa_admin.id,
+        maker_email=doa_admin.email,
+        maker_submitted_at=now - timedelta(minutes=15),
+        status="PENDING_CHECKER",
+        created_at=now - timedelta(hours=1),
+        updated_at=now - timedelta(minutes=15),
+    )
+
+    # 3. Ticket in EXCEPTION_ACTIVE (activated by Governance Admin Checker, ready for sequential execution)
+    exc3 = CaseException(
+        id="CE-0003",
+        case_id="CASE-2026-103",
+        decision_area_id=doa_non_reg.id,
+        requester_id=req_user.id,
+        requester_email=req_user.email,
+        breach_reason="EMERGENCY_CONTINGENCY",
+        breach_details=json.dumps({"policy_conflict": "Emergency business continuity liquidity transfer"}),
+        requested_amount=620000.0,
+        currency="USD",
+        sla_priority="CRITICAL",
+        sla_due_at=now + timedelta(hours=3),
+        regulatory_mandated=doa_non_reg.regulatory or "N",
+        baseline_chain=json.dumps(base_non_reg["steps"]),
+        override_chain=json.dumps(override_2),
+        justification="BCP liquidity bridge authorized under temporary 24h override without modifying master DOA.",
+        evidence_filename="BCP_Emergency_Waiver.pdf",
+        evidence_sha256=ev_hash_2,
+        ttl_hours=24,
+        ttl_expires_at=now + timedelta(hours=24),
+        maker_id=doa_admin.id,
+        maker_email=doa_admin.email,
+        maker_submitted_at=now - timedelta(hours=2),
+        checker_id=gov_admin.id,
+        checker_email=gov_admin.email,
+        checker_decided_at=now - timedelta(hours=1),
+        checker_notes="Verified SoD, non-regulatory scope, and supporting BCP memo digest. Approved for 24h execution.",
+        status="EXCEPTION_ACTIVE",
+        current_step_index=0,
+        created_at=now - timedelta(hours=3),
+        updated_at=now - timedelta(hours=1),
+    )
+
+    for exc_obj in (exc1, exc2, exc3):
+        db.add(exc_obj)
+    db.flush()
+
+    log_audit(
+        db=db,
+        user_id=doa_admin.id,
+        user_email=doa_admin.email,
+        role=doa_admin.role,
+        action="EXCEPTION_DRAFTED",
+        entity="CASE_EXCEPTION",
+        record_id="CE-0002",
+        new_value={"case_id": "CASE-2026-102", "ttl_hours": 48, "status": "PENDING_CHECKER"},
+        comment="Seeded pending exception draft CE-0002.",
+    )
+    log_audit(
+        db=db,
+        user_id=gov_admin.id,
+        user_email=gov_admin.email,
+        role=gov_admin.role,
+        action="EXCEPTION_APPROVED",
+        entity="CASE_EXCEPTION",
+        record_id="CE-0003",
+        new_value={"case_id": "CASE-2026-103", "ttl_hours": 24, "status": "EXCEPTION_ACTIVE"},
+        comment="Seeded active exception CE-0003.",
+    )
+    db.commit()
 
 
 if __name__ == "__main__":

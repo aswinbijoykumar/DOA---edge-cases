@@ -49,9 +49,16 @@ def get_system_admin_dashboard(
                 timestamp=log.timestamp,
                 old_value=json.loads(log.old_value) if log.old_value else None,
                 new_value=json.loads(log.new_value) if log.new_value else None,
-                comment=log.comment
+                comment=log.comment,
+                prev_hash=getattr(log, "prev_hash", None),
+                current_hash=getattr(log, "current_hash", None),
             )
         )
+
+    from app.database.exception_engine_models import IAMRoleRequest
+    from app.services.ttl_scheduler import get_scheduler_health
+
+    pending_iam = db.query(IAMRoleRequest).filter(IAMRoleRequest.status == "PENDING_GOVERNANCE_SIGNOFF").count()
 
     return {
         "role": current_user.role,
@@ -63,6 +70,8 @@ def get_system_admin_dashboard(
         "total_doa_records": total_doa,
         "total_change_requests": total_crs,
         "total_audit_records": total_audits,
+        "pending_iam_signoffs": pending_iam,
+        "scheduler_health": get_scheduler_health(db),
         "recent_audits": formatted_audits
     }
 

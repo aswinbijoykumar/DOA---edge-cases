@@ -51,7 +51,9 @@ export default function InitiateProposalModal({
     regulatory: 'N',
     authority: 'BoD (A) ← EXCO (R) ← CEO (P)',
     rationale: '',
-    attachedFile: null
+    attachPolicyDoc: '',
+    attachedFile: null,
+    noAttachmentReason: ''
   });
 
   // Reset or initialize mode when modal opens
@@ -99,7 +101,9 @@ export default function InitiateProposalModal({
       regulatory: 'N',
       authority: 'BoD (A) ← EXCO (R) ← CEO (P)',
       rationale: '',
-      attachedFile: null
+      attachPolicyDoc: '',
+      attachedFile: null,
+      noAttachmentReason: ''
     });
   };
 
@@ -117,7 +121,9 @@ export default function InitiateProposalModal({
       regulatory: rec.regulatory || 'N',
       authority: rec.composite_authority || rec.authority || 'BoD (A)',
       rationale: rec.comments || rec.rationale || '',
-      attachedFile: null
+      attachPolicyDoc: '',
+      attachedFile: null,
+      noAttachmentReason: ''
     });
   };
 
@@ -180,8 +186,16 @@ export default function InitiateProposalModal({
       alert('Please provide a justification / rationale for this proposal.');
       return;
     }
-    if (!formData.attachedFile) {
-      alert('Please attach governance evidence / policy document. This is a mandatory requirement.');
+    if (!formData.attachPolicyDoc) {
+      alert('Please select Yes or No for Attach Policy Document, then attach a policy or state the reason.');
+      return;
+    }
+    if (formData.attachPolicyDoc === 'yes' && !formData.attachedFile) {
+      alert('Please attach governance evidence / policy document.');
+      return;
+    }
+    if (formData.attachPolicyDoc === 'no' && !formData.noAttachmentReason.trim()) {
+      alert('Please enter the reason why policy is not attached.');
       return;
     }
 
@@ -195,8 +209,12 @@ export default function InitiateProposalModal({
       keyNonKey: formData.keyNonKey,
       regulatory: formData.regulatory,
       authority: formData.authority,
-      rationale: formData.rationale,
-      attachedFile: formData.attachedFile,
+      rationale: formData.attachPolicyDoc === 'no'
+        ? `${formData.rationale} | [No Policy Doc Reason]: ${formData.noAttachmentReason.trim()}`
+        : formData.rationale,
+      attachedFile: formData.attachPolicyDoc === 'yes'
+        ? formData.attachedFile
+        : { name: 'No_Policy_Document_Attached_Reason.txt', reason: formData.noAttachmentReason.trim() },
       targetRecord: currentTargetRec
     });
   };
@@ -492,49 +510,82 @@ export default function InitiateProposalModal({
               ></textarea>
             </div>
 
-            {/* DOCUMENT EVIDENCE ATTACHMENT */}
-            <div className="p-5 bg-white border border-slate-200 rounded-2xl space-y-3 shadow-2xs">
-              <div className="flex items-center justify-between">
-                <label className="text-xs font-black text-slate-900 uppercase tracking-wider flex items-center gap-1.5">
-                  <Paperclip className="h-4 w-4 text-cyan-600" />
-                  Attach Governance Evidence / Policy Charter
+            {/* ATTACH POLICY DOCUMENT DROPDOWN + CONDITIONAL SECTION */}
+            <div className="space-y-3">
+              <div className="space-y-1.5">
+                <label className="block text-xs font-black text-slate-900 uppercase tracking-wider">
+                  Attach Policy Document
                 </label>
-                <span className="text-[10px] text-rose-600 font-bold bg-rose-50 px-2 py-0.5 rounded border border-rose-200">Mandatory</span>
-              </div>
-
-              <div className="flex items-center gap-3">
-                <input
-                  type="file"
-                  id="proto-file-upload"
-                  className="hidden"
+                <select
+                  required
+                  value={formData.attachPolicyDoc}
                   onChange={(e) => {
-                    if (e.target.files && e.target.files[0]) {
-                      const f = e.target.files[0];
-                      setFormData(prev => ({
-                        ...prev,
-                        attachedFile: { name: f.name, size: `${Math.round(f.size / 1024)} KB` }
-                      }));
-                    }
+                    const val = e.target.value;
+                    setFormData(prev => ({
+                      ...prev,
+                      attachPolicyDoc: val,
+                      attachedFile: val === 'yes' ? prev.attachedFile : null,
+                      noAttachmentReason: val === 'no' ? prev.noAttachmentReason : ''
+                    }));
                   }}
-                />
-                <label
-                  htmlFor="proto-file-upload"
-                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-900 border border-slate-300 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 shadow-2xs"
+                  className="w-full sm:w-64 text-xs font-bold border border-slate-300 rounded-xl p-2.5 bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-cyan-500/20 focus:border-cyan-500"
                 >
-                  <Plus className="h-3.5 w-3.5 text-cyan-700" /> Choose Document
-                </label>
-
-                {formData.attachedFile ? (
-                  <span className="text-xs font-bold text-emerald-800 bg-emerald-50 px-3 py-1.5 rounded-xl border border-emerald-300 flex items-center gap-1.5">
-                    <CheckCircle className="h-3.5 w-3.5 text-emerald-600" />
-                    {formData.attachedFile.name} ({formData.attachedFile.size})
-                  </span>
-                ) : (
-                  <span className="text-xs text-rose-600 font-bold flex items-center gap-1">
-                    Governance policy document attachment is required
-                  </span>
-                )}
+                  <option value="">Select below</option>
+                  <option value="yes">Yes</option>
+                  <option value="no">No</option>
+                </select>
               </div>
+
+              {formData.attachPolicyDoc === 'yes' && (
+                <div className="p-5 bg-white border border-slate-200 rounded-2xl space-y-3 shadow-2xs min-h-[112px] flex flex-col justify-center">
+                  <label className="text-xs font-black text-slate-900 uppercase tracking-wider flex items-center gap-1.5">
+                    <Paperclip className="h-4 w-4 text-cyan-600" />
+                    Attach Governance Evidence / Policy Charter
+                  </label>
+
+                  <div className="flex items-center gap-3">
+                    <input
+                      type="file"
+                      id="proto-file-upload"
+                      className="hidden"
+                      onChange={(e) => {
+                        if (e.target.files && e.target.files[0]) {
+                          const f = e.target.files[0];
+                          setFormData(prev => ({
+                            ...prev,
+                            attachedFile: { name: f.name, size: `${Math.round(f.size / 1024)} KB` }
+                          }));
+                        }
+                      }}
+                    />
+                    <label
+                      htmlFor="proto-file-upload"
+                      className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-900 border border-slate-300 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 shadow-2xs"
+                    >
+                      <Plus className="h-3.5 w-3.5 text-cyan-700" /> Choose Document
+                    </label>
+
+                    {formData.attachedFile ? (
+                      <span className="text-xs font-bold text-emerald-800 bg-emerald-50 px-3 py-1.5 rounded-xl border border-emerald-300 flex items-center gap-1.5">
+                        <CheckCircle className="h-3.5 w-3.5 text-emerald-600" />
+                        {formData.attachedFile.name} ({formData.attachedFile.size})
+                      </span>
+                    ) : (
+                      <span className="text-xs text-slate-400 italic">No document attached yet</span>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {formData.attachPolicyDoc === 'no' && (
+                <textarea
+                  required
+                  value={formData.noAttachmentReason}
+                  onChange={(e) => setFormData(prev => ({ ...prev, noAttachmentReason: e.target.value }))}
+                  placeholder="Reason why policy is not attached"
+                  className="w-full min-h-[112px] text-xs font-medium border border-slate-200 rounded-2xl p-5 bg-white text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-cyan-500/20 focus:border-cyan-500 shadow-2xs resize-none"
+                />
+              )}
             </div>
 
             {/* SUBMIT BUTTONS */}

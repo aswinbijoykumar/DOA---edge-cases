@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 import json
 from sqlalchemy import (
-    Column, Integer, String, Text, Boolean, DateTime, ForeignKey, Index
+    Column, Integer, String, Text, Boolean, DateTime, ForeignKey, Index, event, DDL
 )
 from sqlalchemy.orm import relationship
 from app.database.database import Base
@@ -172,9 +172,46 @@ class AuditLog(Base):
     entity = Column(String(50), nullable=False) # DOA_RECORD, CHANGE_REQUEST
     record_id = Column(String(50), nullable=False, index=True)
     timestamp = Column(DateTime(timezone=True), default=utcnow)
+    event_ts_iso = Column(String(64), nullable=True)
     old_value = Column(Text, nullable=True) # JSON string
     new_value = Column(Text, nullable=True) # JSON string
     comment = Column(Text, nullable=True)
+    prev_hash = Column(String(64), nullable=True)
+    current_hash = Column(String(64), nullable=True, index=True)
+    canonical_payload = Column(Text, nullable=True)
+
+
+# Database-level append-only immutability triggers for audit_logs (blocks UPDATE & DELETE for all roles)
+_audit_block_update_ddl = DDL(
+    """
+    CREATE TRIGGER IF NOT EXISTS trg_audit_logs_block_update
+    BEFORE UPDATE ON audit_logs
+    BEGIN
+        SELECT RAISE(ABORT, 'IMMUTABLE_AUDIT_LEDGER: UPDATE forbidden on audit_logs');
+    END;
+    """
+)
+
+_audit_block_delete_ddl = DDL(
+    """
+    CREATE TRIGGER IF NOT EXISTS trg_audit_logs_block_delete
+    BEFORE DELETE ON audit_logs
+    BEGIN
+        SELECT RAISE(ABORT, 'IMMUTABLE_AUDIT_LEDGER: DELETE forbidden on audit_logs');
+    END;
+    """
+)
+
+event.listen(
+    AuditLog.__table__,
+    "after_create",
+    _audit_block_update_ddl.execute_if(dialect="sqlite"),
+)
+event.listen(
+    AuditLog.__table__,
+    "after_create",
+    _audit_block_delete_ddl.execute_if(dialect="sqlite"),
+)
 
 
 class HREmployee(Base):
@@ -190,6 +227,8 @@ class HREmployee(Base):
     reporting_to_name = Column(String(255), nullable=True)
     reporting_to_email = Column(String(255), nullable=True)
     is_vacant = Column(Boolean, default=False)
+    is_ooo = Column(Boolean, default=False)
+    ooo_reason = Column(String(255), nullable=True)
     acting_authority_name = Column(String(255), nullable=True)
     acting_authority_email = Column(String(255), nullable=True)
     acting_valid_until = Column(String(50), nullable=True)
@@ -214,3 +253,6 @@ class InternalEmail(Base):
     cr_id = Column(String(50), index=True, nullable=True)
     is_read = Column(Boolean, default=False, nullable=False)
     created_at = Column(DateTime(timezone=True), default=utcnow)
+
+
+import app.database.exception_engine_models  # noqa: E402,F401 - register exception workflow models with Base.metadata
