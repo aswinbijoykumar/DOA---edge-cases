@@ -4,11 +4,22 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 from app.database.database import get_db
 from app.database.models import AuditLog, User
-from app.core.dependencies import require_audit_viewer
+from app.core.dependencies import require_audit_viewer, require_ledger_verifier
 from app.schemas.schemas import AuditLogRead
+from app.services.audit_service import verify_audit_ledger
 
 
 router = APIRouter(prefix="/audit", tags=["Audit Trail"])
+
+
+@router.get("/ledger/verify")
+def verify_audit_ledger_route(
+    db: Session = Depends(get_db),
+    authorized_user: User = Depends(require_ledger_verifier)
+):
+    """Recompute the entire cryptographic audit ledger hash chain and flag any tampered log_id."""
+    return verify_audit_ledger(db)
+
 
 @router.get("", response_model=List[AuditLogRead])
 def list_audit_logs(
@@ -42,7 +53,9 @@ def list_audit_logs(
                 timestamp=log.timestamp,
                 old_value=json.loads(log.old_value) if log.old_value else None,
                 new_value=json.loads(log.new_value) if log.new_value else None,
-                comment=log.comment
+                comment=log.comment,
+                prev_hash=getattr(log, "prev_hash", None),
+                current_hash=getattr(log, "current_hash", None),
             )
         )
     return result
@@ -74,7 +87,9 @@ def get_record_audit_logs(
                 timestamp=log.timestamp,
                 old_value=json.loads(log.old_value) if log.old_value else None,
                 new_value=json.loads(log.new_value) if log.new_value else None,
-                comment=log.comment
+                comment=log.comment,
+                prev_hash=getattr(log, "prev_hash", None),
+                current_hash=getattr(log, "current_hash", None),
             )
         )
     return result

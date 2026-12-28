@@ -7,6 +7,73 @@ export const TOC_ACRONYMS = dataset.acronyms;
 export const TOC_AUTHORITY_ROLES = dataset.roles;
 export const TOC_TECHNICAL_TERMS = dataset.technical_terms;
 
+/**
+ * Normalize a raw DOA record into the structured schema used by the
+ * Nested Donut, Subprocess Scope Chart, and Authority Chain Drawer.
+ */
+export function normalizeDoaRecord(r) {
+  const regulatedFlag =
+    r.regulated === 'Yes' || String(r.regulated || '').trim().toUpperCase() === 'Y'
+      ? 'Yes'
+      : 'No';
+
+  const rawChain = Array.isArray(r.authority_chain) ? r.authority_chain : [];
+  const authorities = rawChain.map((step) => ({
+    body: step.body || '',
+    bodyFull: step.body_full || decodeAcronym(step.body) || step.body || '',
+    code: step.op || '',
+    roleLabel: step.op_label || decodeOperator(step.op) || step.op || '',
+  }));
+
+  return {
+    id: Number(r.unique_no ?? r.id ?? 0),
+    function: r.function || 'Finance',
+    subprocess: r.subprocess || 'General',
+    keyStatus: r.key_status || r.keyStatus || 'Key',
+    decisionArea: r.decision_area || r.decisionArea || '',
+    regulated: regulatedFlag,
+    authorities,
+    compositeAuthority: r.composite_authority || '',
+    comments: r.comments || '',
+  };
+}
+
+export const NORMALIZED_DOA_RECORDS = DOA_ANALYTICS_DATASET.map(normalizeDoaRecord);
+
+/**
+ * Parse a `Sample Department DOA` sheet array (from xlsx) using section-header
+ * grouping (rows where Unique No. is empty and Decision Area is populated).
+ */
+export function parseSampleDepartmentDoaRows(rows = []) {
+  let currentSubprocess = 'General';
+  const parsed = [];
+
+  for (const row of rows) {
+    const uniqueNo = row['Unique No.'];
+    const decisionArea = String(row['Decision Area'] || '').trim();
+    const isEmptyId = uniqueNo === null || uniqueNo === undefined || String(uniqueNo).trim() === '';
+
+    if (isEmptyId && decisionArea) {
+      currentSubprocess = decisionArea;
+      continue;
+    }
+    if (!isEmptyId && decisionArea) {
+      const regRaw = String(row['Regulatory Mandated '] ?? row['Regulatory Mandated'] ?? 'N').trim().toUpperCase();
+      parsed.push({
+        id: Number(uniqueNo),
+        function: String(row['Function / Business Line Name'] || 'Finance').trim(),
+        subprocess: currentSubprocess,
+        keyStatus: String(row['Key/Non-Key'] || 'Key').trim(),
+        decisionArea,
+        regulated: regRaw === 'Y' ? 'Yes' : 'No',
+        authorities: [],
+        comments: String(row['Comments'] || '').trim(),
+      });
+    }
+  }
+  return parsed;
+}
+
 // Helper to decode acronym to full human-readable title
 export function decodeAcronym(acr) {
   if (!acr) return '';

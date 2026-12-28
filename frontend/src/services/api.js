@@ -556,6 +556,186 @@ export const api = {
     return await request('/emails/read-all', {
       method: 'POST'
     });
+  },
+
+  // =========================================================================
+  // DOA EXCEPTIONAL WORKFLOW ENGINE (3-Way Admin SoD, TTL, Hash Ledger)
+  // =========================================================================
+  async getGovernanceTiers() {
+    return await request('/exceptions/tiers');
+  },
+  async getEligibleCandidates() {
+    return await request('/exceptions/eligible-candidates');
+  },
+  async evaluateCaseRules(payload) {
+    return await request('/exceptions/evaluate-case', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+  },
+  async intakeCaseException(payload) {
+    return await request('/exceptions/intake', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+  },
+  async uploadExceptionEvidence(file) {
+    const token = getStoredToken();
+    const formData = new FormData();
+    formData.append('file', file);
+    const res = await fetch(`${BASE_URL}/exceptions/upload-evidence`, {
+      method: 'POST',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      body: formData
+    });
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({ detail: res.statusText }));
+      throw new Error(errData.detail || 'Evidence upload failed');
+    }
+    return await res.json();
+  },
+  async getCaseExceptionsQueue(statusFilter = null) {
+    const qs = statusFilter ? `?status_filter=${encodeURIComponent(statusFilter)}` : '';
+    return await request(`/exceptions/queue${qs}`);
+  },
+  async getCaseException(excId) {
+    return await request(`/exceptions/${excId}`);
+  },
+  async getCaseExceptionDiff(excId) {
+    return await request(`/exceptions/${excId}/diff`);
+  },
+  async resolveCaseAuthorityChain(caseId, decisionAreaId) {
+    return await request(`/exceptions/resolve/${encodeURIComponent(caseId)}?decision_area_id=${encodeURIComponent(decisionAreaId)}`);
+  },
+  async submitMakerDraft(excId, payload) {
+    return await request(`/exceptions/${excId}/maker-draft`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+  },
+  async reviewCheckerDecision(excId, decision, notes) {
+    return await request(`/exceptions/${excId}/checker-review`, {
+      method: 'POST',
+      body: JSON.stringify({ decision, notes })
+    });
+  },
+  async executeCaseExceptionStep(excId, comment = '') {
+    return await request(`/exceptions/${excId}/execute-step`, {
+      method: 'POST',
+      body: JSON.stringify({ comment })
+    });
+  },
+  async verifyAuditLedger() {
+    return await request('/exceptions/ledger/verify');
+  },
+
+  // Sys Admin Platform, IAM Dual Control, HR OOO & TTL Scheduler
+  async getIamUsers() {
+    return await request('/sysadmin/iam/users');
+  },
+  async provisionIamUser(payload) {
+    return await request('/sysadmin/iam/users', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+  },
+  async getIamRoleRequests() {
+    return await request('/sysadmin/iam/role-requests');
+  },
+  async createIamRoleRequest(payload) {
+    return await request('/sysadmin/iam/role-requests', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+  },
+  async signoffIamRoleRequest(reqId, decision, notes) {
+    return await request(`/sysadmin/iam/role-requests/${reqId}/signoff`, {
+      method: 'POST',
+      body: JSON.stringify({ decision, notes })
+    });
+  },
+  async getHrOooDirectory() {
+    return await request('/sysadmin/hr-ooo');
+  },
+  async syncHrOooStatus(payload) {
+    return await request('/sysadmin/hr-ooo/sync', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+  },
+  async getTtlSchedulerStatus() {
+    return await request('/sysadmin/ttl-scheduler');
+  },
+  async triggerTtlSweep() {
+    return await request('/sysadmin/ttl-scheduler/sweep', {
+      method: 'POST'
+    });
+  },
+  async getSystemParameters() {
+    return await request('/sysadmin/system-parameters');
+  },
+  async updateSystemParameters(payload) {
+    return await request('/sysadmin/system-parameters', {
+      method: 'PUT',
+      body: JSON.stringify(payload)
+    });
+  },
+
+  // =========================================================================
+  // ENTERPRISE POLICY REPOSITORY (.pdf, .docx, .jpg/.jpeg)
+  // =========================================================================
+  async getPolicies() {
+    return await request('/policies');
+  },
+  async getPolicyDocxPreview(policyId) {
+    return await request(`/policies/${policyId}/preview`);
+  },
+  async fetchPolicyFileBlob(policyId) {
+    const token = getStoredToken();
+    const res = await fetch(`${BASE_URL}/policies/${policyId}/file`, {
+      method: 'GET',
+      headers: token ? { Authorization: `Bearer ${token}` } : {}
+    });
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({ detail: res.statusText }));
+      throw new Error(errData.detail || 'Failed to load policy document.');
+    }
+    const blob = await res.blob();
+    return {
+      blob,
+      contentType: res.headers.get('content-type') || blob.type || 'application/octet-stream'
+    };
+  },
+  async uploadNewPolicy(formData) {
+    const token = getStoredToken();
+    const res = await fetch(`${BASE_URL}/policies`, {
+      method: 'POST',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      body: formData
+    });
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({ detail: res.statusText }));
+      throw new Error(errData.detail || 'Failed to upload policy document.');
+    }
+    return await res.json();
+  },
+  async uploadUpdatedPolicy(policyId, formData) {
+    const token = getStoredToken();
+    const res = await fetch(`${BASE_URL}/policies/${policyId}/update`, {
+      method: 'POST',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      body: formData
+    });
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({ detail: res.statusText }));
+      throw new Error(errData.detail || 'Failed to update policy document.');
+    }
+    return await res.json();
+  },
+  async deletePolicy(policyId) {
+    return await request(`/policies/${policyId}`, {
+      method: 'DELETE'
+    });
   }
 };
 

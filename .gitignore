@@ -47,3 +47,6 @@ __pycache__/
 # Local Qdrant vector storage
 qdrant_db/
 
+# Runtime uploaded Policy Repository files (seeded automatically on startup)
+backend/storage/policies/
+

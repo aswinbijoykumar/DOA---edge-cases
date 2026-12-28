@@ -48,6 +48,12 @@ def migrate():
             con.commit()
             print(f"[+] Successfully migrated {db_name}")
             con.close()
+
+            from sqlalchemy import create_engine
+            from app.database.migrations import ensure_exception_engine_schema
+            eng = create_engine(f"sqlite:///{db_path}", connect_args={"check_same_thread": False})
+            ensure_exception_engine_schema(eng)
+            print(f"[+] Successfully applied exception workflow schema & triggers to {db_name}")
         except Exception as e:
             print(f"Error migrating {db_name}: {e}")
 

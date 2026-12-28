@@ -12,7 +12,9 @@ from app.database.models import User, DOARecord, DOAVersion
 from app.core.security import get_password_hash, create_access_token
 from app.services.version_service import create_published_version_snapshot
 
-# Use in-memory SQLite for testing
+from app.database.migrations import ensure_exception_engine_schema
+
+# Use isolated SQLite for testing
 SQLALCHEMY_DATABASE_URL = "sqlite:///./test_doa.db"
 
 engine = create_engine(
@@ -23,8 +25,8 @@ TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engin
 @pytest.fixture(scope="session", autouse=True)
 def setup_db():
     Base.metadata.drop_all(bind=engine)
-    Base.metadata.create_all(bind=engine)
-    
+    ensure_exception_engine_schema(engine)
+
     # Disable external API keys in tests
     from app.core.config import settings
     settings.GROQ_API_KEY = ""

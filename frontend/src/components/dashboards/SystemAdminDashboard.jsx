@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import doaHeroBg from '../../assets/doa-hero-harbour.svg';
 import { getUserProfile } from '../../data/orgHierarchy';
+import SysAdminPlatformWorkbench from '../exceptions/SysAdminPlatformWorkbench';
 
 export default function SystemAdminDashboard({
   sysStats,
@@ -67,7 +68,7 @@ export default function SystemAdminDashboard({
             </span>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 flex-1 w-full">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 flex-1 w-full">
             {/* 1. Overview */}
             <button
               type="button"
@@ -115,18 +116,7 @@ export default function SystemAdminDashboard({
               )}
             </button>
 
-            {/* 4. Exception Workflow (Restricted / Disabled) */}
-            <button
-              type="button"
-              disabled
-              title="Exception Workflow is currently restricted"
-              className="h-10 w-full px-2.5 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-2 border shadow-sm bg-white/5 text-slate-500 border-white/10 cursor-not-allowed opacity-60"
-            >
-              <AlertOctagon className="h-4 w-4 text-slate-500 shrink-0" />
-              <span className="truncate">Exception Workflow</span>
-            </button>
-
-            {/* 5. Audit Trail */}
+            {/* 4. Audit Trail */}
             <button
               type="button"
               onClick={() => onNavigateTab('audit')}
@@ -258,6 +248,9 @@ export default function SystemAdminDashboard({
           </div>
         )}
       </div>
+
+      {/* Sys Admin Platform, IAM Dual-Control, HR OOO Sync, TTL Scheduler & Ledger Verifier */}
+      <SysAdminPlatformWorkbench currentUser={currentUser} onRefresh={onRefresh} />
     </div>
   );
 }

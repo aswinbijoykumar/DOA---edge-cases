@@ -218,6 +218,8 @@ class AuditLogRead(BaseModel):
     old_value: Optional[Dict[str, Any]] = None
     new_value: Optional[Dict[str, Any]] = None
     comment: Optional[str] = None
+    prev_hash: Optional[str] = None
+    current_hash: Optional[str] = None
 
     class Config:
         from_attributes = True
