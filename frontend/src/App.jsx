@@ -14,6 +14,7 @@ import SystemAdminDashboard from './components/dashboards/SystemAdminDashboard';
 import ChatbotWidget from './components/ChatbotWidget';
 import ExceptionWorkflowInbox from './components/supplementary/ExceptionWorkflowInbox';
 import SysAdminPlatformWorkbench from './components/exceptions/SysAdminPlatformWorkbench';
+import PolicyRepositoryPage from './components/policies/PolicyRepositoryPage';
 import AuthorityChainBuilder from './components/AuthorityChainBuilder';
 import UserProfilePill from './components/common/UserProfilePill';
 import OrgChartModal from './components/common/OrgChartModal';
@@ -259,10 +260,32 @@ export default function App() {
     setCurrentPath(path);
   };
 
+  const isPolicyAdminUser = (userObj) => {
+    if (!userObj) return false;
+    return [
+      'GOVERNANCE_TEAM',
+      'GOVERNANCE_ADMIN',
+      'DOA_ADMINISTRATOR',
+      'DOA_ADMIN',
+      'SYSTEM_ADMINISTRATOR',
+      'SYS_ADMIN',
+      'ADMIN'
+    ].includes(userObj.role);
+  };
+
+  const getPolicyViewRoute = (userObj) =>
+    isPolicyAdminUser(userObj) ? '/policy-view/governance' : '/policy-view/user';
+
+  const getWorkspaceRoute = (userObj) => {
+    const userKey = userObj.persona_type || (userObj.role === 'ADMIN' ? 'SYSTEM_ADMINISTRATOR' : userObj.role);
+    return ROLE_ROUTES[userKey] || (userObj.role === 'ADMIN' ? '/login/system-admin' : ROLE_ROUTES[userObj.role] || '/login/requestor');
+  };
+
   // Route Protection & Synchronization Guard
   // 1. If unauthenticated and not on /login, redirect to /login
   // 2. If authenticated:
   //    - If on /login or root (/), redirect to dedicated role landing page
+  //    - If on /policy-view/*, enforce Normal User vs Governance/DOA/Sys Admin route isolation
   //    - If attempting to access another role's landing route, redirect to user's assigned role route with a warning toast
   //    - If user is on their role's route or tab, keep in sync
   useEffect(() => {
@@ -272,11 +295,21 @@ export default function App() {
       }
     } else {
       const userKey = currentUser.persona_type || (currentUser.role === 'ADMIN' ? 'SYSTEM_ADMINISTRATOR' : currentUser.role);
-      const expectedRoute = ROLE_ROUTES[userKey] || (currentUser.role === 'ADMIN' ? '/login/system-admin' : ROLE_ROUTES[currentUser.role] || '/login/requestor');
+      const expectedRoute = getWorkspaceRoute(currentUser);
 
       // If user is at /login or /
       if (currentPath === '/login' || currentPath === '/') {
         navigateTo(expectedRoute);
+        return;
+      }
+
+      // If user is accessing a Policy View route
+      if (currentPath.startsWith('/policy-view')) {
+        const expectedPolicyRoute = getPolicyViewRoute(currentUser);
+        if (currentPath !== expectedPolicyRoute) {
+          addToast(`Access restricted: Redirected to your authorized Policy View (${expectedPolicyRoute}).`, 'error');
+          navigateTo(expectedPolicyRoute);
+        }
         return;
       }
 
@@ -294,8 +327,8 @@ export default function App() {
   }, [currentUser, currentPath]);
 
   // Handle successful manual login from LoginPage:
-  // Detects the user's backend role and persona to route directly to their specific task view
-  const handleLoginSuccess = (userObj) => {
+  // Detects the user's backend role and persona to route directly to their specific task view or Policy View
+  const handleLoginSuccess = (userObj, redirectMode = 'workspace') => {
     setCurrentUser(userObj);
     setStoredUser(userObj);
     addToast(`Logged in successfully as ${userObj.full_name} (${userObj.designation || userObj.role})`, 'success');
@@ -303,10 +336,13 @@ export default function App() {
     // First landing page on login for all personas must be 'overview'
     setActiveTab('overview');
 
+    if (redirectMode === 'policy_view') {
+      navigateTo(getPolicyViewRoute(userObj));
+      return;
+    }
+
     // Redirect to role/persona-specific landing route
-    const userKey = userObj.persona_type || (userObj.role === 'ADMIN' ? 'SYSTEM_ADMINISTRATOR' : userObj.role);
-    const targetRoute = ROLE_ROUTES[userKey] || (userObj.role === 'ADMIN' ? '/login/system-admin' : ROLE_ROUTES[userObj.role] || '/login/requestor');
-    navigateTo(targetRoute);
+    navigateTo(getWorkspaceRoute(userObj));
   };
 
   // Handle explicit manual logout:
@@ -1390,6 +1426,17 @@ export default function App() {
         </div>
         <LoginPage onLoginSuccess={handleLoginSuccess} />
       </>
+    );
+  }
+
+  if (currentPath === '/policy-view/user' || currentPath === '/policy-view/governance') {
+    return (
+      <PolicyRepositoryPage
+        currentUser={currentUser}
+        isGovernanceView={isPolicyAdminUser(currentUser)}
+        onBackToWorkspace={() => navigateTo(getWorkspaceRoute(currentUser))}
+        onLogout={handleLogout}
+      />
     );
   }
 

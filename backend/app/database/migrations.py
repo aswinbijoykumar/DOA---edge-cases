@@ -212,6 +212,7 @@ def ensure_exception_engine_schema(engine: Engine) -> None:
     import app.database.models  # noqa: F401
     import app.database.supplementary_models  # noqa: F401
     import app.database.exception_engine_models  # noqa: F401
+    import app.database.policy_models  # noqa: F401
 
     Base.metadata.create_all(bind=engine)
 
@@ -296,5 +297,7 @@ def ensure_exception_engine_schema(engine: Engine) -> None:
     db = Session(bind=engine)
     try:
         seed_governance_tiers_and_params(db)
+        from app.services.policy_service import seed_default_policies
+        seed_default_policies(db)
     finally:
         db.close()

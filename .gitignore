@@ -44,3 +44,6 @@ __pycache__/
 *.db
 *.sqlite3
 
+# Runtime uploaded Policy Repository files (seeded automatically on startup)
+backend/storage/policies/
+

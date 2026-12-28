@@ -12,7 +12,8 @@ import {
   RefreshCw,
   Eye,
   EyeOff,
-  UserCheck
+  UserCheck,
+  BookOpen
 } from 'lucide-react';
 import { api } from '../services/api';
 import proNexusBrandDark from '../assets/pro-nexus-brand-dark.png';
@@ -302,8 +303,9 @@ export default function LoginPage({ onLoginSuccess }) {
     }
   };
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
+  const isAdminPolicyPersona = ENTERPRISE_ROLES.some((r) => r.id === selectedPersonaId);
+
+  const authenticateAndRoute = async (redirectMode = 'workspace') => {
     setIsLoading(true);
     setError(null);
 
@@ -323,7 +325,7 @@ export default function LoginPage({ onLoginSuccess }) {
           selected_entity: selectedEntity,
           allowed_domains: data.allowed_domains,
           permissions: data.permissions
-        });
+        }, redirectMode);
       }
     } catch (err) {
       console.error('Login error:', err);
@@ -331,6 +333,15 @@ export default function LoginPage({ onLoginSuccess }) {
     } finally {
       setIsLoading(false);
     }
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    await authenticateAndRoute('workspace');
+  };
+
+  const handlePolicyViewClick = async () => {
+    await authenticateAndRoute('policy_view');
   };
 
   return (
@@ -582,12 +593,12 @@ export default function LoginPage({ onLoginSuccess }) {
                         </div>
                       )}
 
-                      {/* 4. SUBMIT BUTTON */}
-                      <div className="pt-2">
+                      {/* 4. SUBMIT BUTTON & POLICY VIEW BUTTON */}
+                      <div className="pt-2 space-y-2.5">
                         <button
                           type="submit"
                           disabled={isLoading}
-                          className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-[#0b2240] via-blue-700 to-teal-600 hover:from-[#102d54] hover:via-blue-600 hover:to-teal-500 text-white font-black text-xs sm:text-sm flex items-center justify-center gap-2 shadow-lg shadow-blue-900/25 transition-all transform active:scale-98 disabled:opacity-50 cursor-pointer"
+                          className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-[#0b2240] via-blue-700 to-teal-600 hover:from-[#102d54] hover:via-blue-600 hover:to-teal-500 text-white font-black text-xs sm:text-sm flex items-center justify-center gap-2 shadow-lg shadow-blue-900/25 transition-all transform active:scale-98 disabled:opacity-50 cursor-pointer"
                         >
                           {isLoading ? (
                             <span>Authenticating...</span>
@@ -597,6 +608,22 @@ export default function LoginPage({ onLoginSuccess }) {
                               <ArrowRight className="h-4 w-4 text-white" />
                             </>
                           )}
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={isLoading}
+                          onClick={handlePolicyViewClick}
+                          className={`w-full py-2.5 px-4 rounded-xl border-2 font-black text-xs sm:text-sm flex items-center justify-center gap-2 shadow-sm transition-all transform active:scale-98 disabled:opacity-50 cursor-pointer ${
+                            isAdminPolicyPersona
+                              ? 'bg-blue-50 hover:bg-blue-100 border-blue-800 text-blue-900'
+                              : 'bg-red-50 hover:bg-red-100 border-red-800 text-red-900'
+                          }`}
+                        >
+                          <BookOpen
+                            className={`h-4 w-4 ${isAdminPolicyPersona ? 'text-blue-800' : 'text-red-800'}`}
+                          />
+                          <span>Policy View</span>
                         </button>
                       </div>
 

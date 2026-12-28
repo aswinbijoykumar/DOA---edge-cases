@@ -20,9 +20,11 @@ from app.api import (
     emails,
     case_exceptions,
     sysadmin_iam,
+    policies,
 )
 from app.database import supplementary_models  # Ensure supplementary tables are registered
 from app.database import exception_engine_models  # Ensure exception workflow tables are registered
+from app.database import policy_models  # Ensure policy repository tables are registered
 from app.database.migrations import ensure_exception_engine_schema
 from app.services.ttl_scheduler import start_ttl_scheduler, stop_ttl_scheduler
 
@@ -48,6 +50,8 @@ async def lifespan(app: FastAPI):
             seed_supplementary_data()
             print("[STARTUP] Seeding completed successfully.")
         seed_exception_engine_samples(db)
+        from app.services.policy_service import seed_default_policies
+        seed_default_policies(db)
         if db.query(InternalEmail).count() == 0:
             seeded_count = seed_internal_emails(db)
             print(f"[STARTUP] Seeded {seeded_count} synthesized internal email notifications.")
@@ -101,6 +105,7 @@ app.include_router(supplementary_governance.router, prefix=settings.API_V1_STR)
 app.include_router(emails.router, prefix=settings.API_V1_STR)
 app.include_router(case_exceptions.router, prefix=settings.API_V1_STR)
 app.include_router(sysadmin_iam.router, prefix=settings.API_V1_STR)
+app.include_router(policies.router, prefix=settings.API_V1_STR)
 
 @app.get("/")
 def root():

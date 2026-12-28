@@ -111,6 +111,17 @@ def require_ledger_verifier(current_user: User = Depends(get_current_user)) -> U
     )
 
 
+def require_policy_manager(current_user: User = Depends(get_current_user)) -> User:
+    """Governance Admin, DOA Admin, and Sys Admin may upload, update, or delete Policy Repository files."""
+    canon = normalize_admin_role(current_user.role)
+    if canon in {"GOVERNANCE_ADMIN", "DOA_ADMIN", "SYS_ADMIN", "ADMIN"}:
+        return current_user
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Access forbidden: Policy Repository management requires Governance, DOA, or System Admin."
+    )
+
+
 def require_persona(allowed_personas: list[str]):
     def persona_checker(current_user: User = Depends(get_current_user)) -> User:
         # DOA_ADMINISTRATOR / ADMIN can oversee persona workflows; SYSTEM_ADMINISTRATOR / SYS_ADMIN cannot execute business workflows

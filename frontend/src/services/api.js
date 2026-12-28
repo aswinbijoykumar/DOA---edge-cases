@@ -679,6 +679,63 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify(payload)
     });
+  },
+
+  // =========================================================================
+  // ENTERPRISE POLICY REPOSITORY (.pdf, .docx, .jpg/.jpeg)
+  // =========================================================================
+  async getPolicies() {
+    return await request('/policies');
+  },
+  async getPolicyDocxPreview(policyId) {
+    return await request(`/policies/${policyId}/preview`);
+  },
+  async fetchPolicyFileBlob(policyId) {
+    const token = getStoredToken();
+    const res = await fetch(`${BASE_URL}/policies/${policyId}/file`, {
+      method: 'GET',
+      headers: token ? { Authorization: `Bearer ${token}` } : {}
+    });
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({ detail: res.statusText }));
+      throw new Error(errData.detail || 'Failed to load policy document.');
+    }
+    const blob = await res.blob();
+    return {
+      blob,
+      contentType: res.headers.get('content-type') || blob.type || 'application/octet-stream'
+    };
+  },
+  async uploadNewPolicy(formData) {
+    const token = getStoredToken();
+    const res = await fetch(`${BASE_URL}/policies`, {
+      method: 'POST',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      body: formData
+    });
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({ detail: res.statusText }));
+      throw new Error(errData.detail || 'Failed to upload policy document.');
+    }
+    return await res.json();
+  },
+  async uploadUpdatedPolicy(policyId, formData) {
+    const token = getStoredToken();
+    const res = await fetch(`${BASE_URL}/policies/${policyId}/update`, {
+      method: 'POST',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      body: formData
+    });
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({ detail: res.statusText }));
+      throw new Error(errData.detail || 'Failed to update policy document.');
+    }
+    return await res.json();
+  },
+  async deletePolicy(policyId) {
+    return await request(`/policies/${policyId}`, {
+      method: 'DELETE'
+    });
   }
 };
 
